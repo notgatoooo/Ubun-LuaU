@@ -28,6 +28,17 @@ local Home = Window:AddTab({ Title = "Home" })
 Home:AddGUI()
 Home:AddDivider()
 
+if UbunLuaU.SetCustomCursor and UbunLuaU:SetCustomCursor(true) then
+	Home:AddToggle("CustomCursor", {
+		Title = "Custom cursor",
+		Description = "Replaces the mouse cursor while it is over the window",
+		Default = true,
+		Callback = function(on)
+			UbunLuaU:SetCustomCursor(on)
+		end,
+	})
+end
+
 Home:AddParagraph({
 	Title = "Welcome to Ubun-LuaU",
 	Content = "The round buttons at the top right minimize the window into the Open UI pill, "
