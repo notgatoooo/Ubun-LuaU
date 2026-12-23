@@ -1,8 +1,10 @@
 print("[Ubun-LuaU] starting showcase...")
 
+local UbunLuaU
+
 local ok, err = xpcall(function()
 
-local UbunLuaU = loadstring(game:HttpGet("https://raw.githubusercontent.com/notgatoooo/Ubun-LuaU/refs/heads/main/src/library.lua"))()
+UbunLuaU = loadstring(game:HttpGet("https://raw.githubusercontent.com/notgatoooo/Ubun-LuaU/refs/heads/main/src/library.lua"))()
 
 
 local Window = UbunLuaU:CreateWindow({
@@ -477,13 +479,63 @@ do
 	})
 end
 
+do
+	local cconsole = UbunLuaU.cconsole
+
+	cconsole.error("Failed to load config", "config.json was not found.")
+	cconsole.warn("Slow response", "The request took 4.2 seconds.", Enum.Font.Gotham)
+	cconsole.print("Loaded", "All modules started.\nNo problems found.", "Code", 700)
+	cconsole.info("Version", "You are on version 1.0.", "SourceSans", "SemiBold")
+	cconsole.success("Saved", "Your settings were saved.")
+
+	cconsole.serror("Connection lost")
+	cconsole.swarn("Low memory", Enum.Font.Gotham, Enum.FontWeight.Bold)
+	cconsole.sprint("Ready")
+	cconsole.ssuccess("All tests passed")
+
+	for index = 1, 3 do
+		cconsole.sinfo(`Message {index}`)
+	end
+
+	cconsole.custom(false, "Custom dropdown", "This is the description.", "Gotham", "Bold", {
+		"A plain line",
+		{ text = "A green line", color = Color3.fromRGB(90, 225, 190), icon = "circle-check" },
+		{ text = "Copy the link", copy = "https://example.com", icon = "chain-link" },
+		{ text = "Click me", onclick = function() cconsole.sinfo("Clicked") end, icon = "flag" },
+	}, true, Color3.fromRGB(205, 165, 255), "star", nil, "Copy all", true)
+
+	cconsole.custom(true, "Custom simple row (click to copy)", nil, nil, nil, nil, true, Color3.fromRGB(90, 225, 190), "circle-check")
+
+	local entries = {}
+	for name, icon in cconsole.enum.icons do
+		table.insert(entries, { text = name, icon = icon })
+	end
+	table.sort(entries, function(a, b)
+		return a.text < b.text
+	end)
+	cconsole.custom(false, "All icons", nil, nil, nil, entries, false, nil, cconsole.enum.icons.passed)
+
+	cconsole.print("<b>Bold</b> and <i>italic</i>", '<font color="#00BFA5">Colored</font> description, <u>underlined</u>.')
+
+	Extras:AddButton({
+		Title = "Open console",
+		Description = "Shows the cconsole demo logs",
+		Callback = cconsole.open,
+	})
+end
+
 Window:AddSettingsTab()
 UbunLuaU:LoadAutoload()
 
 UbunLuaU:Notify({ Title = "Ubun-LuaU loaded", Content = "Press Right Ctrl or the minimize button to hide the window. Open UI at the top brings it back.", Duration = 5 })
 
 end, function(e)
-	return debug.traceback(tostring(e), 2)
+	local trace = debug.traceback(tostring(e), 2)
+	-- UbunLuaU is nil if the library never downloaded
+	if UbunLuaU and UbunLuaU.cconsole then
+		UbunLuaU.cconsole.reportError(e, trace)
+	end
+	return trace
 end)
 
 if ok then
