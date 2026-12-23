@@ -103,7 +103,7 @@ pcall(function()
 end)
 
 local Players = Service("Players")
-local TweenService = Service("TweenService")
+local TweenService = game:GetService("TweenService")
 local UserInputService = Service("UserInputService")
 local HttpService = Service("HttpService")
 local RunService = Service("RunService")
@@ -135,6 +135,7 @@ pcall(function()
 	PreferredTransparency = GuiService.PreferredTransparency
 	ReducedMotion = GuiService.ReducedMotionEnabled
 end)
+UbunLuaU.Animations = not ReducedMotion
 
 local function Connect(signal: RBXScriptSignal, callback: Callback): RBXScriptConnection
 	local connection = signal:Connect(callback)
@@ -307,7 +308,7 @@ local function Tween(object, props, duration)
 		running.Tween:Cancel()
 	end
 	local time = (duration or 0.2) / max(UbunLuaU.AnimationSpeed, 0.05)
-	if not UbunLuaU.Animations or ReducedMotion or time <= 0 then
+	if not UbunLuaU.Animations or time <= 0 then
 		for key, value in goal do
 			object[key] = value
 		end
@@ -1448,7 +1449,7 @@ do
 			ApplyAlpha()
 		end)
 		Connect(GuiService:GetPropertyChangedSignal("ReducedMotionEnabled"), function()
-			ReducedMotion = GuiService.ReducedMotionEnabled
+			UbunLuaU:SetAnimations(not GuiService.ReducedMotionEnabled)
 		end)
 	end)
 
@@ -5254,7 +5255,7 @@ do
 			BeginDrag(input, function(position)
 				local dx, dy = position.X - last.X, position.Y - last.Y
 				last = position
-				element.Yaw -= rad(dx * 0.6)
+				element.Yaw += rad(dx * 0.6)
 				element.Pitch = clamp(element.Pitch + rad(dy * 0.4), rad(-70), rad(70))
 				element:_Aim()
 			end, function()
@@ -6715,7 +6716,7 @@ function Window:_Fade(visible, duration)
 	local token = self._fadeToken
 	local fade, main, shadow = self._fade, self.Main, self._shadow
 	local shadowAlpha = AlphaRegistry[shadow] and AlphaRegistry[shadow].ImageTransparency() or 0.45
-	if not UbunLuaU.Animations or ReducedMotion then
+	if not UbunLuaU.Animations then
 		main.Parent = visible and self.Body or fade
 		fade.GroupTransparency = visible and 0 or 1
 		shadow.ImageTransparency = visible and shadowAlpha or 1
@@ -6747,7 +6748,7 @@ function Window:Show()
 	self.Visible = true
 	self.Holder.Visible = true
 	local origin = self._genie and self:_ButtonCenter()
-	if wasHidden and origin and UbunLuaU.Animations and not ReducedMotion then
+	if wasHidden and origin and UbunLuaU.Animations then
 		self.Holder.Position = fromOffset(origin.X, origin.Y)
 		self.UIScale.Scale = self.BaseScale * 0.1
 		Tween(self.Holder, { Position = self._home }, 0.38)
@@ -6775,7 +6776,7 @@ function Window:Hide()
 	HideTooltip()
 	local target = self:_ButtonCenter()
 	local time
-	if target and UbunLuaU.Animations and not ReducedMotion then
+	if target and UbunLuaU.Animations then
 		self._genie = true
 		Tween(self.Holder, { Position = fromOffset(target.X, target.Y) }, 0.32)
 		time = select(2, Tween(self.UIScale, { Scale = self.BaseScale * 0.1 }, 0.32))
@@ -7178,7 +7179,7 @@ function Window:_ShowPage(page, direction)
 		end
 	end
 	page.Visible = true
-	if not UbunLuaU.Animations or ReducedMotion then
+	if not UbunLuaU.Animations then
 		page.Parent = self.Pages
 		Set(page, { Position = fromOffset(0, 0) })
 		return
@@ -8298,6 +8299,146 @@ do
 		window._settingsSync = sync
 		insert(SettingsListeners, sync)
 		return tab
+	end
+end
+
+do
+	local DATA = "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"
+	local SIZE = 48
+	local asset, image, connection, previousIcon
+	local hooked = false
+
+	local function Decode(text)
+		local native = (type(crypt) == "table" and (crypt.base64decode or crypt.base64_decode)) or base64_decode or base64decode
+		if type(native) == "function" then
+			local ok, result = pcall(native, text)
+			if ok and type(result) == "string" and string.sub(result, 2, 4) == "PNG" then
+				return result
+			end
+		end
+		local alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+		local values = {}
+		for i = 1, 64 do
+			values[string.byte(alphabet, i)] = i - 1
+		end
+		local out, buffer, bits = {}, 0, 0
+		for i = 1, #text do
+			local value = values[string.byte(text, i)]
+			if value then
+				buffer = buffer * 64 + value
+				bits += 6
+				if bits >= 8 then
+					bits -= 8
+					local scale = 2 ^ bits
+					insert(out, string.char(floor(buffer / scale)))
+					buffer %= scale
+				end
+			end
+		end
+		return table.concat(out)
+	end
+
+	local function LoadAsset()
+		if asset then
+			return asset
+		end
+		local load = (type(getcustomasset) == "function" and getcustomasset) or (type(getsynasset) == "function" and getsynasset)
+		if not load or type(writefile) ~= "function" then
+			return nil
+		end
+		local ok, result = pcall(function()
+			writefile("UbunLuaU_cursor.png", Decode(DATA))
+			return load("UbunLuaU_cursor.png")
+		end)
+		asset = ok and result or nil
+		return asset
+	end
+
+	local function Restore()
+		if image then
+			image.Visible = false
+		end
+		if previousIcon ~= nil then
+			UserInputService.MouseIconEnabled = previousIcon
+			previousIcon = nil
+		end
+	end
+
+	local function Inside(object, point)
+		if not object or not object.Visible then
+			return false
+		end
+		local position, size = object.AbsolutePosition, object.AbsoluteSize
+		return point.X >= position.X and point.Y >= position.Y and point.X <= position.X + size.X and point.Y <= position.Y + size.Y
+	end
+
+	local function Step()
+		local point = UserInputService:GetMouseLocation() - GuiService:GetGuiInset()
+		local over = false
+		for _, window in ipairs(UbunLuaU.Windows) do
+			if (window.Visible and window.Holder.Visible and Inside(window.Main, point)) or Inside(window.ToggleButton, point) then
+				over = true
+				break
+			end
+		end
+		if not over and Notices.Holder then
+			for _, child in ipairs(Notices.Holder:GetChildren()) do
+				if child:IsA("GuiObject") and Inside(child, point) then
+					over = true
+					break
+				end
+			end
+		end
+		local gui = image.Parent
+		if not over or not gui then
+			Restore()
+			return
+		end
+		if previousIcon == nil then
+			previousIcon = UserInputService.MouseIconEnabled
+		end
+		UserInputService.MouseIconEnabled = false
+		local relative = point - gui.AbsolutePosition
+		image.Position = fromOffset(relative.X, relative.Y)
+		image.Visible = true
+	end
+
+	local function Disable()
+		if connection then
+			connection:Disconnect()
+			connection = nil
+		end
+		Restore()
+	end
+
+	function UbunLuaU:SetCustomCursor(enabled)
+		if enabled == false or self.Unloaded then
+			Disable()
+			self.CustomCursor = false
+			return true
+		end
+		if not UserInputService.MouseEnabled or not LoadAsset() then
+			return false
+		end
+		if not image or not image.Parent then
+			image = Create("ImageLabel", {
+				Name = "Cursor",
+				BackgroundTransparency = 1,
+				AnchorPoint = vector2(56 / 256, 51 / 256),
+				Size = fromOffset(SIZE, SIZE),
+				Image = asset,
+				Visible = false,
+				ZIndex = 10000,
+				Parent = EnsureGui(),
+			})
+		end
+		if not hooked then
+			hooked = true
+			self:OnUnload(Disable)
+		end
+		connection = connection or RunService.RenderStepped:Connect(Step)
+		self.CustomCursor = true
+		return true
 	end
 end
 
