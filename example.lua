@@ -44,6 +44,7 @@ Home:AddParagraph({
 	Content = "The round buttons at the top right minimize the window into the Open UI pill, "
 		.. "maximize it (double-clicking the title bar does the same) and close it. "
 		.. "Drag a maximized window to shrink it back, or drag it to the top edge to maximize it. "
+		.. "Drag any edge or corner to resize the window. "
 		.. "<b>Right Ctrl</b> shows or hides the window.",
 })
 
