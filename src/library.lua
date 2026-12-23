@@ -167,11 +167,32 @@ local function SettingsChanged()
 end
 
 local Hide = {
-	Tags = setmetatable({}, { __mode = "k" }),
+	Tags = nil,
 	Rng = Random.new(),
 	Root = nil,
 	Leaf = nil,
 }
+
+function Hide.Keep()
+	local held = {}
+	return setmetatable({}, {
+		__newindex = function(map, instance, value)
+			if value == nil then
+				return
+			end
+			if not held[instance] then
+				held[instance] = true
+				instance.Destroying:Once(function()
+					held[instance] = nil
+					rawset(map, instance, nil)
+				end)
+			end
+			rawset(map, instance, value)
+		end,
+	})
+end
+
+Hide.Tags = Hide.Keep()
 
 function Hide.RandomName()
 	local length = Hide.Rng:NextInteger(8, 18)
@@ -250,8 +271,8 @@ do
 	end
 end
 
-local Mirrored = setmetatable({}, { __mode = "k" })
-local MirrorSkip = setmetatable({}, { __mode = "k" })
+local Mirrored = Hide.Keep()
+local MirrorSkip = Hide.Keep()
 
 local function MirrorValue(key, value)
 	if key == "Position" then
@@ -5129,7 +5150,7 @@ do
 		Bind(avatar, { BackgroundColor3 = "Input" })
 		Stroke(avatar, "Accent").Thickness = 2
 		element.Avatar = avatar
-		element.Labels.Position = fromOffset(size + 12, max(floor((size - 36) / 2), 0))
+		Set(element.Labels, { Position = fromOffset(size + 12, max(floor((size - 36) / 2), 0)) })
 		element.Labels.Size = udim2(1, -(size + 12), 0, 0)
 		SetTextSize(element.TitleLabel, 17)
 		FontRegistry[element.TitleLabel].Weight = "Bold"
@@ -6836,15 +6857,12 @@ function Window:ResetSettings()
 	return self
 end
 
-local FaceSizes = setmetatable({}, { __mode = "k" })
-
-local function ControlParts(set)
+local function ControlButtons(set)
 	local parts = {}
 	for _, button in ipairs(set:GetChildren()) do
 		local face = button:IsA("TextButton") and Hide.Find(button, "Face")
 		if face then
-			FaceSizes[face] = FaceSizes[face] or face.Size
-			parts[Hide.Tags[button]] = { Face = face, Icons = face:GetChildren() }
+			parts[Hide.Tags[button]] = { Button = button, Face = face }
 		end
 	end
 	return parts
@@ -6853,58 +6871,73 @@ end
 function Window:SetControlStyle(style)
 	local mac = type(style) == "string" and string.find(lower(style), "^mac") ~= nil
 	local name = mac and "macOS" or "Ubuntu"
-	local changed = self.ControlStyle ~= nil and self.ControlStyle ~= name
+	local previous = self.ControlStyle
 	self.ControlStyle = name
-	local old, new = self._controls[mac and "Ubuntu" or "macOS"], self._controls[name]
-	self._styleToken = (self._styleToken or 0) + 1
-	local token = self._styleToken
-	if not changed or not old.Visible then
-		old.Visible, new.Visible = false, true
+	local round, lights = self._controls.Ubuntu, self._controls.macOS
+	if previous == name then
 		SettingsChanged()
 		return self
 	end
 
-	local before = ControlParts(old)
-	for _, part in before do
-		local size = FaceSizes[part.Face]
-		Tween(part.Face, { Size = fromOffset(size.X.Offset * 0.5, size.Y.Offset * 0.5), BackgroundTransparency = 1 }, 0.18)
-		for _, icon in ipairs(part.Icons) do
-			if icon:IsA("ImageLabel") then
-				Tween(icon, { ImageTransparency = 1, Rotation = 90 }, 0.15)
+	local layout = round:FindFirstChildOfClass("UIListLayout")
+	local parts, flat = ControlButtons(round), ControlButtons(lights)
+	local base = self._controlBase
+	if not base then
+		base = { Size = round.Size, Padding = layout.Padding, Buttons = {} }
+		for key, part in parts do
+			local icons = {}
+			for _, icon in ipairs(part.Face:GetChildren()) do
+				if icon:IsA("ImageLabel") then
+					icons[icon] = icon.Size
+				end
 			end
+			base.Buttons[key] = { Button = part.Button.Size, Face = part.Face.Size, Icons = icons }
 		end
+		self._controlBase = base
 	end
-	delay(0.18 / max(UbunLuaU.AnimationSpeed, 0.05), function()
-		if token ~= self._styleToken then
-			return
-		end
-		old.Visible, new.Visible = false, true
-		for _, part in before do
-			part.Face.Size = FaceSizes[part.Face]
-			part.Face.BackgroundTransparency = 0
-			for _, icon in ipairs(part.Icons) do
-				if icon:IsA("ImageLabel") then
-					icon.ImageTransparency, icon.Rotation = 0, 0
-				end
+
+	self._styleToken = (self._styleToken or 0) + 1
+	local token = self._styleToken
+
+	local function morph(toMac, duration)
+		local _, time = Tween(round, { Size = toMac and lights.Size or base.Size }, duration)
+		Tween(layout, { Padding = toMac and udim(0, 0) or base.Padding }, duration)
+		for key, part in parts do
+			local own, light = base.Buttons[key], flat[key]
+			Tween(part.Button, { Size = toMac and light.Button.Size or own.Button }, duration)
+			Tween(part.Face, { Size = toMac and light.Face.Size or own.Face }, duration)
+			if toMac then
+				Tween(part.Face, { BackgroundColor3 = light.Face.BackgroundColor3 }, duration)
+			else
+				Refresh(part.Face, duration)
+			end
+			for icon, size in own.Icons do
+				Tween(icon, {
+					ImageTransparency = toMac and 1 or 0,
+					Size = toMac and fromOffset(0, 0) or size,
+				}, duration)
 			end
 		end
-		for buttonName, part in ControlParts(new) do
-			local size, from = FaceSizes[part.Face], before[buttonName]
-			if from then
-				part.Face.BackgroundColor3 = from.Face.BackgroundColor3
+		return time
+	end
+
+	if previous == nil then
+		round.Visible, lights.Visible = not mac, mac
+		return self
+	end
+
+	if not round.Visible then
+		morph(true, 0)
+		round.Visible, lights.Visible = true, false
+	end
+	local time = morph(mac, 0.25)
+	if mac then
+		delay(time, function()
+			if token == self._styleToken then
+				round.Visible, lights.Visible = false, true
 			end
-			part.Face.Size = fromOffset(size.X.Offset * 0.5, size.Y.Offset * 0.5)
-			part.Face.BackgroundTransparency = 1
-			Tween(part.Face, { Size = size, BackgroundTransparency = 0 }, 0.3)
-			Refresh(part.Face, 0.35)
-			for _, icon in ipairs(part.Icons) do
-				if icon:IsA("ImageLabel") then
-					icon.ImageTransparency, icon.Rotation = 1, -90
-					Tween(icon, { ImageTransparency = 0, Rotation = 0 }, 0.3)
-				end
-			end
-		end
-	end)
+		end)
+	end
 	SettingsChanged()
 	return self
 end
