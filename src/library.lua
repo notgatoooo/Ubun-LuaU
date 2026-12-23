@@ -37,6 +37,674 @@ type WindowConfig = {
 	[string]: any,
 }
 
+-- cconsole: rich Developer Console logging, exposed as UbunLuaU.cconsole
+local CConsole = (function()
+	local CoreGui = game:GetService("CoreGui")
+	local RunService = game:GetService("RunService")
+	local StarterGui = game:GetService("StarterGui")
+	local TextService = game:GetService("TextService")
+
+	if shared.cconsole_destroy then
+		pcall(shared.cconsole_destroy)
+	end
+
+	local MAX_ROWS, MAX_CHARS = 500, 16000
+	local ICONS = "rbxasset://LuaPackages/Packages/_Index/BuilderIcons/BuilderIcons/BuilderIcons.json"
+	local Clipboard = setclipboard or toclipboard or set_clipboard or (Clipboard and Clipboard.set)
+
+	local Kinds = {
+		Error = {Color = Color3.fromRGB(255, 90, 110), Icon = "circle-x", Output = warn},
+		Warn = {Color = Color3.fromRGB(255, 205, 100), Icon = "triangle-exclamation", Output = warn},
+		Print = {Color = Color3.fromRGB(255, 255, 255), Icon = "", Output = print},
+		Info = {Color = Color3.fromRGB(80, 170, 255), Icon = "circle-i", Output = print},
+	}
+
+	Kinds.Success = {Color = Color3.fromRGB(90, 225, 190), Icon = "circle-check", Output = print}
+
+	local Rows, Connections = {}, {}
+	local Log, Block, Holder, Search
+	local LogConnections = {}
+	local Other, Full, AtBottom, LastPosition = 0, 0, true, 0
+	local Dirty, LastLookup = false, 0
+	local Container, RootOpen, Stale = nil, true, false
+	local INDENT = 31
+
+	local function Width(Text)
+		return TextService:GetTextSize(Text, 15, Enum.Font.Code, Vector2.new(1000, 1000)).X
+	end
+
+	local ArrowX = 13 + Width("[00:00:00] -")
+	local TextX = 20 + Width("[00:00:00] -- ")
+	local ChildX = ArrowX + 40
+
+	local function ResolveFont(Family, Weight)
+		local Success, Result = pcall(function()
+			local Path
+			if typeof(Family) == "Font" then
+				Path, Weight = Family.Family, Weight or Family.Weight
+			elseif typeof(Family) == "string" and Family:find("^rbx") then
+				Path = Family
+			elseif typeof(Family) == "string" then
+				Path = Font.fromEnum(Enum.Font[Family]).Family
+			else
+				Path = Font.fromEnum(Family or Enum.Font.Code).Family
+			end
+			if typeof(Weight) == "string" then
+				Weight = Enum.FontWeight[Weight]
+			elseif typeof(Weight) == "number" then
+				for _, Item in Enum.FontWeight:GetEnumItems() do
+					if Item.Value == Weight then
+						Weight = Item
+						break
+					end
+				end
+			end
+			return Font.new(Path, Weight or Enum.FontWeight.Regular)
+		end)
+		return if Success then Result else Font.fromEnum(Enum.Font.Code)
+	end
+
+	local function Label(Parent, Text, Color, Face, Size, X)
+		local Item = Instance.new("TextLabel")
+		Item.BackgroundTransparency = 1
+		Item.FontFace = Face
+		Item.TextSize = Size
+		Item.TextColor3 = Color
+		Item.TextXAlignment = Enum.TextXAlignment.Left
+		Item.TextYAlignment = Enum.TextYAlignment.Top
+		Item.Position = UDim2.fromOffset(X, 0)
+		Item.Text = Text
+		Item.Parent = Parent
+		return Item
+	end
+
+	local function Glyph(Parent, Name, Color, X)
+		local Item = Label(Parent, Name, Color, Font.new(ICONS, Enum.FontWeight.Bold), 14, X)
+		Item.Name = "Icon"
+		Item.Size = UDim2.fromOffset(14, 14)
+		Item.Position = UDim2.fromOffset(X, 1)
+		return Item
+	end
+
+	local function Line(Parent, Order, Text, Color, Face, X, OnClick)
+		local Button = Instance.new("TextButton")
+		Button.AutoButtonColor = false
+		Button.AutomaticSize = Enum.AutomaticSize.Y
+		Button.BackgroundColor3 = Color3.new(1, 1, 1)
+		Button.BackgroundTransparency = 1
+		Button.BorderSizePixel = 0
+		Button.Size = UDim2.fromScale(1, 0)
+		Button.LayoutOrder = Order
+		Button.Text = ""
+
+		local Message = Label(Button, Text, Color, Face, 15, X)
+		Message.RichText = true
+		Message.AutomaticSize = Enum.AutomaticSize.Y
+		Message.TextWrapped = true
+		Message.Size = UDim2.new(1, -X - 3, 0, 0)
+
+		if OnClick then
+			Button.MouseEnter:Connect(function()
+				Button.BackgroundTransparency = 0.88
+			end)
+			Button.MouseLeave:Connect(function()
+				Button.BackgroundTransparency = 1
+			end)
+			Button.Activated:Connect(function()
+				OnClick(Message)
+			end)
+		end
+
+		Button.Parent = Parent
+		return Button, Message
+	end
+
+	local function Bar(Parent, Name, Color, Position)
+		local Item = Instance.new("TextLabel")
+		Item.BackgroundTransparency = 1
+		Item.FontFace = Font.new(ICONS)
+		Item.TextSize = 14
+		Item.TextColor3 = Color:Lerp(Color3.fromRGB(45, 45, 45), 0.4)
+		Item.Size = UDim2.fromOffset(14, 2)
+		Item.Position = Position
+		Item.Text = Name
+		Item.Parent = Parent
+		return Item
+	end
+
+	local function Matches(Row)
+		local Query = if Search then Search.Text:lower() else ""
+		return Row.Pinned or Query == "" or Row.Search:find(Query, 1, true) ~= nil
+	end
+
+	local TAGS = {b = true, i = true, u = true, s = true, font = true, br = true, stroke = true, uc = true, sc = true, uppercase = true, smallcaps = true, mark = true}
+
+	local function Strip(Text)
+		Text = Text:gsub("<(/?)(%a+)([^<>]*)>", function(_, Name)
+			if TAGS[Name] then
+				return if Name == "br" then "\n" else ""
+			end
+			return nil
+		end)
+		return (Text:gsub("&lt;", "<"):gsub("&gt;", ">"):gsub("&quot;", '"'):gsub("&apos;", "'"):gsub("&amp;", "&"))
+	end
+
+	local function CopyHandler(Text)
+		Text = Strip(Text)
+		local Busy = false
+		return function(Message)
+			if Busy then
+				return
+			end
+			Busy = true
+
+			local Success = Clipboard ~= nil and pcall(Clipboard, Text)
+			local Kind = if Success then Kinds.Success else Kinds.Error
+			local Icon = Message.Parent:FindFirstChild("Icon")
+			local Time = Message.Parent:FindFirstChild("Time")
+			local OldText, OldColor, OldIcon = Message.Text, Message.TextColor3, Icon and Icon.Text
+
+			local function Paint(Color, Glyph)
+				Message.TextColor3 = Color
+				if Time then
+					Time.TextColor3 = Color
+				end
+				if Icon then
+					Icon.TextColor3 = Color
+					Icon.Text = if OldIcon == "" then "" else Glyph
+				end
+			end
+
+			Paint(Kind.Color, Kind.Icon)
+			if not Success then
+				Message.Text = if Clipboard then "Copy failed" else "This executor has no clipboard function"
+			end
+
+			task.delay(1.5, function()
+				Paint(OldColor, OldIcon)
+				Message.Text = OldText
+				Busy = false
+			end)
+		end
+	end
+
+	local function List(Parent, Padding)
+		local Item = Instance.new("UIListLayout")
+		Item.Padding = UDim.new(0, Padding)
+		Item.SortOrder = Enum.SortOrder.LayoutOrder
+		Item.Parent = Parent
+	end
+
+	local function Stack(Order)
+		local Item = Instance.new("Frame")
+		Item.AutomaticSize = Enum.AutomaticSize.Y
+		Item.BackgroundTransparency = 1
+		Item.Size = UDim2.fromScale(1, 0)
+		Item.LayoutOrder = Order
+		return Item
+	end
+
+	local function Nest(Row, Content)
+		local Color = Color3.fromRGB(190, 210, 235)
+		local Wrapper = Instance.new("Frame")
+		Wrapper.BackgroundTransparency = 1
+		Wrapper.Size = UDim2.new(1, 0, 0, 16)
+		Wrapper.LayoutOrder = Row.Order
+		Wrapper.Visible = Matches(Row)
+
+		local Trunk = Instance.new("Frame")
+		Trunk.BorderSizePixel = 0
+		Trunk.BackgroundColor3 = Color:Lerp(Color3.fromRGB(45, 45, 45), 0.4)
+		Trunk.Position = UDim2.fromOffset(10, -2)
+		Trunk.Size = UDim2.fromOffset(1, 3)
+		Trunk.Parent = Wrapper
+		Bar(Wrapper, "corner-radius-bottom-left", Color, UDim2.fromOffset(7, 3))
+		Bar(Wrapper, "line-horizontal", Color, UDim2.fromOffset(16, 7))
+
+		Content.Position = UDim2.fromOffset(INDENT, 0)
+		Content.Size = UDim2.new(1, -INDENT, 0, 0)
+		Content.Parent = Wrapper
+
+		local function Resize()
+			Wrapper.Size = UDim2.new(1, 0, 0, math.max(math.ceil(Content.AbsoluteSize.Y), 16))
+			Stale = true
+		end
+		Content:GetPropertyChangedSignal("AbsoluteSize"):Connect(Resize)
+
+		Row.Frame, Row.Trunk = Wrapper, Trunk
+		Wrapper.Parent = Container
+		Resize()
+	end
+
+	local function Relink()
+		Stale = false
+		local Last
+		for _, Row in Rows do
+			if Row.Frame and Row.Frame.Visible then
+				Last = Row
+			end
+		end
+		for _, Row in Rows do
+			if Row.Frame then
+				Row.Trunk.Size = UDim2.fromOffset(1, if Row == Last then 3 else Row.Frame.Size.Y.Offset + 2)
+			end
+		end
+	end
+
+	local function BuildRoot()
+		local Color = Color3.fromRGB(190, 210, 235)
+		local Arrow
+		Container = Stack(1)
+		Container.Visible = RootOpen
+		List(Container, 2)
+
+		local Header = Line(Block, 0, "Script Logs", Color, Font.fromEnum(Enum.Font.Code), 37, function()
+			AtBottom = false
+			RootOpen = not RootOpen
+			Container.Visible = RootOpen
+			Arrow.Text = if RootOpen then "chevron-small-down" else "chevron-small-right"
+			Stale = true
+		end)
+		Arrow = Glyph(Header, if RootOpen then "chevron-small-down" else "chevron-small-right", Color, 3)
+		Glyph(Header, "file-box", Color, 20)
+		Container.Parent = Block
+	end
+
+	local function Build(Row)
+		local Color = Row.Color
+		local Shift = if Row.Icon == "" then 17 else 0
+		local TextX, ArrowX, ChildX = TextX - Shift, ArrowX - Shift, ChildX - Shift
+		local Frame = Stack(0)
+		List(Frame, 0)
+
+		local Children, Trunk, Arrow, Header = {}, {}, nil, nil
+
+		local function UpdateTrunk()
+			local Shown = Row.Open and Header.AbsoluteSize.Y > 20
+			for _, Piece in Trunk do
+				Piece.Visible = Shown
+			end
+		end
+
+		local Click = Row.OnClick
+		if #Row.Items > 0 then
+			Click = function()
+				AtBottom = false
+				Row.Open = not Row.Open
+				Arrow.Text = if Row.Open then "chevron-small-down" else "chevron-small-right"
+				for _, Child in Children do
+					Child.Visible = Row.Open
+				end
+				UpdateTrunk()
+			end
+		end
+
+		Header = Line(Frame, 0, Row.Title, Color, Row.Face, TextX, Click)
+		Glyph(Header, Row.Icon, Color, 3)
+		local Time = Label(Header, if #Row.Items > 0 then Row.Time else `{Row.Time} --`, Color, Font.fromEnum(Enum.Font.Code), 15, 20 - Shift)
+		Time.Name = "Time"
+		Time.Size = UDim2.fromOffset(TextX - 20 + Shift, 16)
+
+		if #Row.Items > 0 then
+			Arrow = Glyph(Header, if Row.Open then "chevron-small-down" else "chevron-small-right", Color, ArrowX)
+			for Scale = 0, 1, 0.125 do
+				table.insert(Trunk, Bar(Header, "line-vertical", Color, UDim2.new(0, ArrowX, Scale, 19 - Scale * 24)))
+			end
+			Header:GetPropertyChangedSignal("AbsoluteSize"):Connect(UpdateTrunk)
+			UpdateTrunk()
+		end
+
+		for Index, Item in Row.Items do
+			local Child = Line(Frame, Index, Item.Text, Item.Color, Item.Face, if Item.Icon == "" then ChildX else ChildX + 17, Item.OnClick)
+			Glyph(Child, Item.Icon, Item.Color, ChildX)
+			Bar(Child, "corner-radius-bottom-left", Color, UDim2.fromOffset(ArrowX + 4, 3))
+			Bar(Child, "line-horizontal", Color, UDim2.fromOffset(ArrowX + 13, 7))
+			Bar(Child, "line-horizontal", Color, UDim2.fromOffset(ArrowX + 24, 7))
+			if Index < #Row.Items then
+				for Scale = 0, 1, 0.125 do
+					Bar(Child, "line-vertical", Color, UDim2.new(0, ArrowX, Scale, 4 - Scale * 10))
+				end
+			end
+			Child.Visible = Row.Open
+			table.insert(Children, Child)
+		end
+
+		Nest(Row, Frame)
+	end
+
+	local function Layout()
+		if not Block or not Log then
+			return
+		end
+		local Window = Log.AbsoluteWindowSize.Y
+		Full = Other + math.ceil(Block.AbsoluteSize.Y) + 4
+		Block.Position = UDim2.fromOffset(0, Other)
+		Log.CanvasSize = UDim2.fromOffset(0, Full)
+		local Limit = math.max(Full - Window, 0)
+		LastPosition = if AtBottom then Limit else math.clamp(LastPosition, 0, Limit)
+		Log.CanvasPosition = Vector2.new(0, LastPosition)
+	end
+
+	local function Detach()
+		for _, Connection in LogConnections do
+			Connection:Disconnect()
+		end
+		table.clear(LogConnections)
+		if Holder then
+			Holder:Destroy()
+		end
+		if Log and Log.Parent then
+			Log.CanvasSize = UDim2.fromOffset(0, Other)
+		end
+		Log, Block, Holder, Search, Container = nil, nil, nil, nil, nil
+		for _, Row in Rows do
+			Row.Frame = nil
+		end
+	end
+
+	local function Attach(Master, NewLog)
+		Detach()
+		Log, Other, AtBottom = NewLog, NewLog.CanvasSize.Y.Offset, true
+		Holder = Instance.new("Folder")
+		Block = Instance.new("Frame")
+		Block.AutomaticSize = Enum.AutomaticSize.Y
+		Block.BackgroundTransparency = 1
+		Block.Size = UDim2.fromScale(1, 0)
+		local List = Instance.new("UIListLayout")
+		List.Padding = UDim.new(0, 2)
+		List.SortOrder = Enum.SortOrder.LayoutOrder
+		List.Parent = Block
+		BuildRoot()
+		Block.Parent = Holder
+		Holder.Parent = Log
+
+		local Bar = Master:FindFirstChild("SearchBar", true)
+		Search = Bar and Bar:FindFirstChildWhichIsA("TextBox", true)
+		if Search then
+			table.insert(LogConnections, Search:GetPropertyChangedSignal("Text"):Connect(function()
+				for _, Row in Rows do
+					if Row.Frame then
+						Row.Frame.Visible = Matches(Row)
+					end
+				end
+				Stale = true
+			end))
+		end
+
+		table.insert(LogConnections, Block:GetPropertyChangedSignal("AbsoluteSize"):Connect(Layout))
+		table.insert(LogConnections, Log:GetPropertyChangedSignal("CanvasSize"):Connect(function()
+			if Log.CanvasSize.Y.Offset ~= Full then
+				Other = Log.CanvasSize.Y.Offset
+				Layout()
+			end
+		end))
+		table.insert(LogConnections, Log:GetPropertyChangedSignal("CanvasPosition"):Connect(function()
+			if Log.CanvasSize.Y.Offset == Full then
+				LastPosition = Log.CanvasPosition.Y
+				AtBottom = LastPosition >= Log.AbsoluteCanvasSize.Y - Log.AbsoluteWindowSize.Y - 20
+			end
+		end))
+		Dirty = true
+		Layout()
+	end
+
+	local Available = pcall(function()
+		return CoreGui:GetChildren()
+	end)
+
+	if Available then
+		table.insert(Rows, {
+			Pinned = true,
+			Order = 1000000000,
+			Title = 'Credits to <font family="rbxasset://fonts/families/Ubuntu.json" weight="bold"><font color="#FFFFFF">deb</font><font color="#00BFA5">UNC</font></font> for the Advanced logging (click to copy)',
+			Color = Kinds.Info.Color,
+			Icon = Kinds.Info.Icon,
+			Items = {},
+			OnClick = CopyHandler("https://discord.gg/aNC5GZc2V"),
+			Search = "",
+			Time = os.date("[%H:%M:%S]"),
+			Face = Font.fromEnum(Enum.Font.Code),
+			Open = false,
+		})
+		Dirty = true
+
+		table.insert(Connections, RunService.Heartbeat:Connect(function()
+			if not (Block and Block:IsDescendantOf(CoreGui)) then
+				if os.clock() - LastLookup < 0.25 then
+					return
+				end
+				LastLookup = os.clock()
+				local Master = CoreGui:FindFirstChild("DevConsoleMaster")
+				local Found = Master and Master:FindFirstChild("ClientLog", true)
+				if not Found then
+					return
+				end
+				Attach(Master, Found)
+			end
+			if Stale then
+				Relink()
+			end
+			if not Dirty then
+				return
+			end
+			local Start = os.clock()
+			for _, Row in Rows do
+				if not Row.Frame and not Row.Failed then
+					local Success, Problem = pcall(Build, Row)
+					if not Success then
+						Row.Failed = true
+						warn(`cconsole: couldn't draw '{Row.Title}': {Problem}`)
+					end
+					if os.clock() - Start > 0.01 then
+						return
+					end
+				end
+			end
+			Dirty = false
+		end))
+	end
+
+	shared.cconsole_destroy = function()
+		for _, Connection in Connections do
+			Connection:Disconnect()
+		end
+		Detach()
+		table.clear(Rows)
+	end
+
+	local Count = 0
+
+	local function Clean(Value)
+		local Text = tostring(Value)
+		if not utf8.len(Text) then
+			Text = Text:gsub("[\128-\255]", "?")
+		end
+		return Text
+	end
+
+	local function Callback(Function)
+		if typeof(Function) ~= "function" then
+			return nil
+		end
+		return function()
+			task.spawn(Function)
+		end
+	end
+
+	local function Custom(IsSimple, Title, Description, Family, Weight, Dropdown, HasCopy, Color, Icon, CopyText, CopyLabel, Open, OnClick, Output)
+		Title = Clean(if Title == nil then "" else Title)
+		Color = if typeof(Color) == "Color3" then Color else Color3.new(1, 1, 1)
+		Icon = if typeof(Icon) == "string" then Icon else ""
+
+		local Face = ResolveFont(Family, Weight)
+		local Items, Texts = {}, {Title}
+
+		local function Item(Text, ItemIcon, ItemColor, OnItemClick, ItemFace)
+			table.insert(Items, {
+				Text = Text:sub(1, MAX_CHARS),
+				Icon = if typeof(ItemIcon) == "string" then ItemIcon else Icon,
+				Color = if typeof(ItemColor) == "Color3" then ItemColor else Color,
+				OnClick = OnItemClick,
+				Face = ItemFace or Face,
+			})
+		end
+
+		if Description ~= nil then
+			Description = Clean(Description)
+			table.insert(Texts, Description)
+			if not IsSimple and Description ~= "" then
+				Item(Description)
+			end
+		end
+
+		if not IsSimple and typeof(Dropdown) == "table" then
+			for _, Entry in Dropdown do
+				local Data = if typeof(Entry) == "table" then Entry else {text = Entry}
+				local Text = Clean(if Data.text == nil then "" else Data.text)
+				local OnItemClick = if Data.copy ~= nil then CopyHandler(Clean(Data.copy)) else Callback(Data.onclick)
+				table.insert(Texts, Text)
+				local EntryIcon = Data.icon or (if Data.copy ~= nil and Icon == "" then "chain-link" else nil)
+				Item(Text, EntryIcon, Data.color, OnItemClick)
+			end
+		end
+
+		local Full_ = table.concat(Texts, "\n")
+		local RowClick = Callback(OnClick)
+
+		if HasCopy then
+			local Copy = CopyHandler(if CopyText ~= nil then Clean(CopyText) else Full_)
+			if IsSimple then
+				RowClick = Copy
+			else
+				Item(Clean(CopyLabel or "Copy"), "chain-link", nil, Copy, Font.fromEnum(Enum.Font.Code))
+			end
+		end
+
+		if not Available then
+			(Output or print)(Full_)
+			return
+		end
+
+		Count += 1
+		table.insert(Rows, #Rows, {
+			Order = Count,
+			Title = Title:sub(1, MAX_CHARS),
+			Color = Color,
+			Icon = Icon,
+			Items = Items,
+			OnClick = RowClick,
+			Search = Strip(Full_):lower(),
+			Time = os.date("[%H:%M:%S]"),
+			Face = Face,
+			Open = Open == true,
+		})
+
+		if #Rows > MAX_ROWS + 1 then
+			local Oldest = table.remove(Rows, 1)
+			if Oldest.Frame then
+				Oldest.Frame:Destroy()
+				Stale = true
+			end
+		end
+		Dirty = true
+	end
+
+	local Library = {}
+
+	function Library.custom(IsSimple, Title, Description, Family, Weight, Dropdown, HasCopy, Color, Icon, CopyText, CopyLabel, Open, OnClick)
+		Custom(IsSimple, Title, Description, Family, Weight, Dropdown, HasCopy, Color, Icon, CopyText, CopyLabel, Open, OnClick)
+	end
+
+	for Name, Kind in Kinds do
+		local Lower = Name:lower()
+		Library[Lower] = function(Title, Description, Family, Weight)
+			Custom(false, if Title == nil then Name else Title, Description or "", Family, Weight, nil, true, Kind.Color, Kind.Icon, nil, `Copy {Name}`, false, nil, Kind.Output)
+		end
+		Library[`s{Lower}`] = function(Title, Family, Weight)
+			Custom(true, if Title == nil then Name else Title, nil, Family, Weight, nil, false, Kind.Color, Kind.Icon, nil, nil, false, nil, Kind.Output)
+		end
+	end
+
+	Library.sucess = Library.success
+	Library.ssucess = Library.ssuccess
+	Library.sscucess = Library.ssuccess
+
+	function Library.open()
+		task.spawn(function()
+			for _ = 1, 20 do
+				if pcall(StarterGui.SetCore, StarterGui, "DevConsoleVisible", true) then
+					return
+				end
+				task.wait(0.25)
+			end
+		end)
+	end
+
+	local Reported = {}
+
+	local function Escape(Value)
+		return (Clean(Value):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
+	end
+
+	-- Logs a loading error as an expanded dropdown, then opens the console
+	function Library.reportError(Problem, Trace)
+		local Message = Clean(Problem)
+		-- the same error bubbles up through every wrapper, so only log it once
+		if Reported[Message] then
+			return
+		end
+		Reported[Message] = true
+
+		local ErrorLine = Message:match(":(%d+):") or (Trace and Clean(Trace):match(":(%d+)")) or "unknown"
+		local Entries = {
+			{text = `Error: {Escape(Message)}`},
+			{text = `Line: {ErrorLine}`},
+		}
+		local Full = {`Error: {Message}`, `Line: {ErrorLine}`}
+		if Trace then
+			table.insert(Full, Clean(Trace))
+			for TraceLine in Clean(Trace):gmatch("[^\n]+") do
+				table.insert(Entries, {text = Escape(TraceLine), icon = "flag"})
+			end
+		end
+
+		Custom(false, "An error Occured while the UI was Loading.", nil, nil, nil, Entries, true,
+			Kinds.Error.Color, Kinds.Error.Icon, table.concat(Full, "\n"), "Copy error", true, nil, warn)
+		Library.open()
+	end
+
+	Library.enum = {
+		icons = table.freeze({
+			passed = "circle-check",
+			failed = "circle-x",
+			skipped = "circle-slash",
+			unknown = "circle-question",
+			running = "arrow-spin-clockwise",
+			retry = "arrow-rotate-right",
+			info = "circle-i",
+			warning = "triangle-exclamation",
+			score = "star",
+			time = "clock",
+			trace = "flag",
+			link = "chain-link",
+			visibility = "eye",
+			file = "file-box",
+			settings = "gear",
+			discord = "discord",
+			expanded = "chevron-small-down",
+			collapsed = "chevron-small-right",
+			linevertical = "line-vertical",
+			linehorizontal = "line-horizontal",
+			corner = "corner-radius-bottom-left",
+		}),
+	}
+
+	return Library
+end)()
+
+-- Everything below runs protected, so an error while the library itself loads reaches the console
+local function LoadLibrary()
+
 local typeof, type, ipairs, next = typeof, type, ipairs, next
 local tostring, tonumber, pcall, warn, setmetatable = tostring, tonumber, pcall, warn, setmetatable
 local math, string, table, task, Enum, Color3, Font = math, string, table, task, Enum, Color3, Font
@@ -8500,4 +9168,48 @@ do
 	end
 end
 
+UbunLuaU.cconsole = CConsole
+
+-- Report errors thrown while building the UI (CreateWindow, AddTab, AddButton, ...)
+do
+	local function Guard(original)
+		return function(...)
+			local args = table.pack(...)
+			local results = table.pack(xpcall(function()
+				return original(table.unpack(args, 1, args.n))
+			end, function(problem)
+				CConsole.reportError(problem, debug.traceback(nil, 2))
+				return problem
+			end))
+			if not results[1] then
+				error(results[2], 0)
+			end
+			return table.unpack(results, 2, results.n)
+		end
+	end
+
+	for _, class in { UbunLuaU, Window, Container, Button, Toggle } do
+		local names = {}
+		for name, value in class do
+			if type(value) == "function" and (name == "CreateWindow" or string.sub(name, 1, 3) == "Add") then
+				insert(names, name)
+			end
+		end
+		for _, name in names do
+			class[name] = Guard(class[name])
+		end
+	end
+end
+
 return UbunLuaU
+end
+
+local loaded, result = xpcall(LoadLibrary, function(problem)
+	CConsole.reportError(problem, debug.traceback(nil, 2))
+	return problem
+end)
+if not loaded then
+	error(result, 0)
+end
+
+return result
