@@ -522,6 +522,53 @@ do
 		Description = "Shows the cconsole demo logs",
 		Callback = cconsole.open,
 	})
+
+	local prints = Extras:AddSection("Console prints", { Description = "Each button logs one line" })
+
+	local function addPrint(title, callback)
+		prints:AddButton({
+			Title = title,
+			Callback = function()
+				callback()
+				cconsole.open()
+			end,
+		})
+	end
+
+	addPrint("Print", function() cconsole.print("Print", "This is a print.") end)
+	addPrint("Info", function() cconsole.info("Info", "This is an info message.") end)
+	addPrint("Success", function() cconsole.success("Success", "This is a success message.") end)
+	addPrint("Warn", function() cconsole.warn("Warn", "This is a warning.") end)
+	addPrint("Error", function() cconsole.error("Error", "This is an error.") end)
+	addPrint("Simple print", function() cconsole.sprint("Simple print") end)
+	addPrint("Simple info", function() cconsole.sinfo("Simple info") end)
+	addPrint("Simple success", function() cconsole.ssuccess("Simple success") end)
+	addPrint("Simple warn", function() cconsole.swarn("Simple warn") end)
+	addPrint("Simple error", function() cconsole.serror("Simple error") end)
+
+	local custom = Extras:AddSection("Custom print", { Description = "Make your own" })
+	local customTitle = custom:AddInput("PrintTitle", { Title = "Title", Placeholder = "My message" })
+	local customText = custom:AddInput("PrintText", { Title = "Description", Placeholder = "optional" })
+
+	local iconNames = {}
+	for name in cconsole.enum.icons do
+		table.insert(iconNames, name)
+	end
+	table.sort(iconNames)
+
+	local customIcon = custom:AddDropdown("PrintIcon", { Title = "Icon", Values = iconNames, Default = "info" })
+	local customColor = custom:AddColorPicker("PrintColor", { Title = "Colour", Default = Color3.fromRGB(80, 170, 255) })
+
+	custom:AddButton({
+		Title = "Send",
+		Style = "Primary",
+		Callback = function()
+			local title = customTitle.Value ~= "" and customTitle.Value or "My message"
+			local text = customText.Value
+			cconsole.custom(text == "", title, text, nil, nil, nil, true, customColor.Value, cconsole.enum.icons[customIcon.Value], nil, "Copy", true)
+			cconsole.open()
+		end,
+	})
 end
 
 Window:AddSettingsTab()
@@ -531,7 +578,6 @@ UbunLuaU:Notify({ Title = "Ubun-LuaU loaded", Content = "Press Right Ctrl or the
 
 end, function(e)
 	local trace = debug.traceback(tostring(e), 2)
-	-- UbunLuaU is nil if the library never downloaded
 	if UbunLuaU and UbunLuaU.cconsole then
 		UbunLuaU.cconsole.reportError(e, trace)
 	end
