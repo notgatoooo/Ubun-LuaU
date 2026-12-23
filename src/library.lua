@@ -37,7 +37,6 @@ type WindowConfig = {
 	[string]: any,
 }
 
--- cconsole: rich Developer Console logging, exposed as UbunLuaU.cconsole
 local CConsole = (function()
 	local CoreGui = game:GetService("CoreGui")
 	local RunService = game:GetService("RunService")
@@ -67,6 +66,7 @@ local CConsole = (function()
 	local Other, Full, AtBottom, LastPosition = 0, 0, true, 0
 	local Dirty, LastLookup = false, 0
 	local Container, RootOpen, Stale = nil, true, false
+	local RootTitle, RootLabel = "Script Logs", nil
 	local INDENT = 31
 
 	local function Width(Text)
@@ -298,7 +298,7 @@ local CConsole = (function()
 		Container.Visible = RootOpen
 		List(Container, 2)
 
-		local Header = Line(Block, 0, "Script Logs", Color, Font.fromEnum(Enum.Font.Code), 37, function()
+		local Header, Message = Line(Block, 0, RootTitle, Color, Font.fromEnum(Enum.Font.Code), 37, function()
 			AtBottom = false
 			RootOpen = not RootOpen
 			Container.Visible = RootOpen
@@ -307,6 +307,7 @@ local CConsole = (function()
 		end)
 		Arrow = Glyph(Header, if RootOpen then "chevron-small-down" else "chevron-small-right", Color, 3)
 		Glyph(Header, "file-box", Color, 20)
+		RootLabel = Message
 		Container.Parent = Block
 	end
 
@@ -611,6 +612,18 @@ local CConsole = (function()
 
 	local Library = {}
 
+	function Library.setTitle(Title)
+		RootTitle = "Script Logs"
+		if Title ~= nil and tostring(Title) ~= "" then
+			local Safe = tostring(Title):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;")
+			RootTitle = `{Safe} Logs`
+		end
+		if RootLabel then
+			RootLabel.Text = RootTitle
+			Stale = true
+		end
+	end
+
 	function Library.custom(IsSimple, Title, Description, Family, Weight, Dropdown, HasCopy, Color, Icon, CopyText, CopyLabel, Open, OnClick)
 		Custom(IsSimple, Title, Description, Family, Weight, Dropdown, HasCopy, Color, Icon, CopyText, CopyLabel, Open, OnClick)
 	end
@@ -646,10 +659,8 @@ local CConsole = (function()
 		return (Clean(Value):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
 	end
 
-	-- Logs a loading error as an expanded dropdown, then opens the console
 	function Library.reportError(Problem, Trace)
 		local Message = Clean(Problem)
-		-- the same error bubbles up through every wrapper, so only log it once
 		if Reported[Message] then
 			return
 		end
@@ -702,7 +713,6 @@ local CConsole = (function()
 	return Library
 end)()
 
--- Everything below runs protected, so an error while the library itself loads reaches the console
 local function LoadLibrary()
 
 local typeof, type, ipairs, next = typeof, type, ipairs, next
@@ -6660,6 +6670,7 @@ do
 			_elements = {},
 		}, Window)
 		local tabWidth = window.TabWidth
+		CConsole.setTitle(config.Title)
 
 		local holder = Create("Frame", {
 			Name = "UbunLuaUWindow",
@@ -7113,7 +7124,6 @@ do
 					if sy ~= 0 then
 						height = clamp(height + sy * delta.Y / factor, window.MinSize.Y, max(window.MinSize.Y, view.Y / factor))
 					end
-					-- the holder is centre-anchored: shift it by half the change so the opposite side stays put
 					holder.Position = fromOffset(origin.X + sx * (width - startSize.X) * factor / 2, origin.Y + sy * (height - startSize.Y) * factor / 2)
 					holder.Size = fromOffset(width, height)
 					window.Size = vector2(width, height)
@@ -7635,6 +7645,7 @@ function Window:SetControlStyle(style)
 end
 
 function Window:SetTitle(text)
+	CConsole.setTitle(text)
 	self.Title = text
 	self.TitleLabel.Text = text
 	return self
@@ -9081,7 +9092,6 @@ do
 				break
 			end
 			if window.Visible and window.Holder.Visible then
-				-- corners come last in the list, so walk it backwards to give them priority
 				for index = #window._handles, 1, -1 do
 					local handle = window._handles[index]
 					if Inside(handle.Object, point) then
@@ -9170,7 +9180,6 @@ end
 
 UbunLuaU.cconsole = CConsole
 
--- Report errors thrown while building the UI (CreateWindow, AddTab, AddButton, ...)
 do
 	local function Guard(original)
 		return function(...)
