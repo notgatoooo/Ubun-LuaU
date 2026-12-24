@@ -1,4 +1,3 @@
-
 type Callback = (...any) -> ...any
 
 type ThemeData = { [string]: Color3 | number }
@@ -37,11 +36,34 @@ type WindowConfig = {
 	[string]: any,
 }
 
+type ConfigCallback = (success: boolean, message: string?) -> ()
+
+type Ghost = {
+	Frame: Frame,
+	Corner: UICorner,
+	Stroke: UIStroke,
+	Page: Frame,
+	Title: TextLabel,
+}
+
 local CConsole = (function()
 	local CoreGui = game:GetService("CoreGui")
 	local RunService = game:GetService("RunService")
 	local StarterGui = game:GetService("StarterGui")
 	local TextService = game:GetService("TextService")
+
+	local tinsert = table.insert
+	local tremove = table.remove
+	local tclear = table.clear
+	local tconcat = table.concat
+	local osclock = os.clock
+	local tspawn = task.spawn
+	local tdelay = task.delay
+	local twait = task.wait
+	local newObject = Instance.new
+	local rgb255 = Color3.fromRGB
+	local offset2 = UDim2.fromOffset
+	local scale2 = UDim2.fromScale
 
 	if shared.cconsole_destroy then
 		pcall(shared.cconsole_destroy)
@@ -52,13 +74,13 @@ local CConsole = (function()
 	local Clipboard = setclipboard or toclipboard or set_clipboard or (Clipboard and Clipboard.set)
 
 	local Kinds = {
-		Error = {Color = Color3.fromRGB(255, 90, 110), Icon = "circle-x", Output = warn},
-		Warn = {Color = Color3.fromRGB(255, 205, 100), Icon = "triangle-exclamation", Output = warn},
-		Print = {Color = Color3.fromRGB(255, 255, 255), Icon = "", Output = print},
-		Info = {Color = Color3.fromRGB(80, 170, 255), Icon = "circle-i", Output = print},
+		Error = {Color = rgb255(255, 90, 110), Icon = "circle-x", Output = warn},
+		Warn = {Color = rgb255(255, 205, 100), Icon = "triangle-exclamation", Output = warn},
+		Print = {Color = rgb255(255, 255, 255), Icon = "", Output = print},
+		Info = {Color = rgb255(80, 170, 255), Icon = "circle-i", Output = print},
 	}
 
-	Kinds.Success = {Color = Color3.fromRGB(90, 225, 190), Icon = "circle-check", Output = print}
+	Kinds.Success = {Color = rgb255(90, 225, 190), Icon = "circle-check", Output = print}
 
 	local Rows, Connections = {}, {}
 	local Log, Block, Holder, Search
@@ -105,14 +127,14 @@ local CConsole = (function()
 	end
 
 	local function Label(Parent, Text, Color, Face, Size, X)
-		local Item = Instance.new("TextLabel")
+		local Item = newObject("TextLabel")
 		Item.BackgroundTransparency = 1
 		Item.FontFace = Face
 		Item.TextSize = Size
 		Item.TextColor3 = Color
 		Item.TextXAlignment = Enum.TextXAlignment.Left
 		Item.TextYAlignment = Enum.TextYAlignment.Top
-		Item.Position = UDim2.fromOffset(X, 0)
+		Item.Position = offset2(X, 0)
 		Item.Text = Text
 		Item.Parent = Parent
 		return Item
@@ -121,19 +143,19 @@ local CConsole = (function()
 	local function Glyph(Parent, Name, Color, X)
 		local Item = Label(Parent, Name, Color, Font.new(ICONS, Enum.FontWeight.Bold), 14, X)
 		Item.Name = "Icon"
-		Item.Size = UDim2.fromOffset(14, 14)
-		Item.Position = UDim2.fromOffset(X, 1)
+		Item.Size = offset2(14, 14)
+		Item.Position = offset2(X, 1)
 		return Item
 	end
 
 	local function Line(Parent, Order, Text, Color, Face, X, OnClick)
-		local Button = Instance.new("TextButton")
+		local Button = newObject("TextButton")
 		Button.AutoButtonColor = false
 		Button.AutomaticSize = Enum.AutomaticSize.Y
 		Button.BackgroundColor3 = Color3.new(1, 1, 1)
 		Button.BackgroundTransparency = 1
 		Button.BorderSizePixel = 0
-		Button.Size = UDim2.fromScale(1, 0)
+		Button.Size = scale2(1, 0)
 		Button.LayoutOrder = Order
 		Button.Text = ""
 
@@ -160,12 +182,12 @@ local CConsole = (function()
 	end
 
 	local function Bar(Parent, Name, Color, Position)
-		local Item = Instance.new("TextLabel")
+		local Item = newObject("TextLabel")
 		Item.BackgroundTransparency = 1
 		Item.FontFace = Font.new(ICONS)
 		Item.TextSize = 14
-		Item.TextColor3 = Color:Lerp(Color3.fromRGB(45, 45, 45), 0.4)
-		Item.Size = UDim2.fromOffset(14, 2)
+		Item.TextColor3 = Color:Lerp(rgb255(45, 45, 45), 0.4)
+		Item.Size = offset2(14, 2)
 		Item.Position = Position
 		Item.Text = Name
 		Item.Parent = Parent
@@ -220,7 +242,7 @@ local CConsole = (function()
 				Message.Text = if Clipboard then "Copy failed" else "This executor has no clipboard function"
 			end
 
-			task.delay(1.5, function()
+			tdelay(1.5, function()
 				Paint(OldColor, OldIcon)
 				Message.Text = OldText
 				Busy = false
@@ -229,39 +251,39 @@ local CConsole = (function()
 	end
 
 	local function List(Parent, Padding)
-		local Item = Instance.new("UIListLayout")
+		local Item = newObject("UIListLayout")
 		Item.Padding = UDim.new(0, Padding)
 		Item.SortOrder = Enum.SortOrder.LayoutOrder
 		Item.Parent = Parent
 	end
 
 	local function Stack(Order)
-		local Item = Instance.new("Frame")
+		local Item = newObject("Frame")
 		Item.AutomaticSize = Enum.AutomaticSize.Y
 		Item.BackgroundTransparency = 1
-		Item.Size = UDim2.fromScale(1, 0)
+		Item.Size = scale2(1, 0)
 		Item.LayoutOrder = Order
 		return Item
 	end
 
 	local function Nest(Row, Content)
-		local Color = Color3.fromRGB(190, 210, 235)
-		local Wrapper = Instance.new("Frame")
+		local Color = rgb255(190, 210, 235)
+		local Wrapper = newObject("Frame")
 		Wrapper.BackgroundTransparency = 1
 		Wrapper.Size = UDim2.new(1, 0, 0, 16)
 		Wrapper.LayoutOrder = Row.Order
 		Wrapper.Visible = Matches(Row)
 
-		local Trunk = Instance.new("Frame")
+		local Trunk = newObject("Frame")
 		Trunk.BorderSizePixel = 0
-		Trunk.BackgroundColor3 = Color:Lerp(Color3.fromRGB(45, 45, 45), 0.4)
-		Trunk.Position = UDim2.fromOffset(10, -2)
-		Trunk.Size = UDim2.fromOffset(1, 3)
+		Trunk.BackgroundColor3 = Color:Lerp(rgb255(45, 45, 45), 0.4)
+		Trunk.Position = offset2(10, -2)
+		Trunk.Size = offset2(1, 3)
 		Trunk.Parent = Wrapper
-		Bar(Wrapper, "corner-radius-bottom-left", Color, UDim2.fromOffset(7, 3))
-		Bar(Wrapper, "line-horizontal", Color, UDim2.fromOffset(16, 7))
+		Bar(Wrapper, "corner-radius-bottom-left", Color, offset2(7, 3))
+		Bar(Wrapper, "line-horizontal", Color, offset2(16, 7))
 
-		Content.Position = UDim2.fromOffset(INDENT, 0)
+		Content.Position = offset2(INDENT, 0)
 		Content.Size = UDim2.new(1, -INDENT, 0, 0)
 		Content.Parent = Wrapper
 
@@ -286,13 +308,13 @@ local CConsole = (function()
 		end
 		for _, Row in Rows do
 			if Row.Frame then
-				Row.Trunk.Size = UDim2.fromOffset(1, if Row == Last then 3 else Row.Frame.Size.Y.Offset + 2)
+				Row.Trunk.Size = offset2(1, if Row == Last then 3 else Row.Frame.Size.Y.Offset + 2)
 			end
 		end
 	end
 
 	local function BuildRoot()
-		local Color = Color3.fromRGB(190, 210, 235)
+		local Color = rgb255(190, 210, 235)
 		local Arrow
 		Container = Stack(1)
 		Container.Visible = RootOpen
@@ -344,12 +366,12 @@ local CConsole = (function()
 		Glyph(Header, Row.Icon, Color, 3)
 		local Time = Label(Header, if #Row.Items > 0 then Row.Time else `{Row.Time} --`, Color, Font.fromEnum(Enum.Font.Code), 15, 20 - Shift)
 		Time.Name = "Time"
-		Time.Size = UDim2.fromOffset(TextX - 20 + Shift, 16)
+		Time.Size = offset2(TextX - 20 + Shift, 16)
 
 		if #Row.Items > 0 then
 			Arrow = Glyph(Header, if Row.Open then "chevron-small-down" else "chevron-small-right", Color, ArrowX)
 			for Scale = 0, 1, 0.125 do
-				table.insert(Trunk, Bar(Header, "line-vertical", Color, UDim2.new(0, ArrowX, Scale, 19 - Scale * 24)))
+				tinsert(Trunk, Bar(Header, "line-vertical", Color, UDim2.new(0, ArrowX, Scale, 19 - Scale * 24)))
 			end
 			Header:GetPropertyChangedSignal("AbsoluteSize"):Connect(UpdateTrunk)
 			UpdateTrunk()
@@ -358,16 +380,16 @@ local CConsole = (function()
 		for Index, Item in Row.Items do
 			local Child = Line(Frame, Index, Item.Text, Item.Color, Item.Face, if Item.Icon == "" then ChildX else ChildX + 17, Item.OnClick)
 			Glyph(Child, Item.Icon, Item.Color, ChildX)
-			Bar(Child, "corner-radius-bottom-left", Color, UDim2.fromOffset(ArrowX + 4, 3))
-			Bar(Child, "line-horizontal", Color, UDim2.fromOffset(ArrowX + 13, 7))
-			Bar(Child, "line-horizontal", Color, UDim2.fromOffset(ArrowX + 24, 7))
+			Bar(Child, "corner-radius-bottom-left", Color, offset2(ArrowX + 4, 3))
+			Bar(Child, "line-horizontal", Color, offset2(ArrowX + 13, 7))
+			Bar(Child, "line-horizontal", Color, offset2(ArrowX + 24, 7))
 			if Index < #Row.Items then
 				for Scale = 0, 1, 0.125 do
 					Bar(Child, "line-vertical", Color, UDim2.new(0, ArrowX, Scale, 4 - Scale * 10))
 				end
 			end
 			Child.Visible = Row.Open
-			table.insert(Children, Child)
+			tinsert(Children, Child)
 		end
 
 		Nest(Row, Frame)
@@ -379,8 +401,8 @@ local CConsole = (function()
 		end
 		local Window = Log.AbsoluteWindowSize.Y
 		Full = Other + math.ceil(Block.AbsoluteSize.Y) + 4
-		Block.Position = UDim2.fromOffset(0, Other)
-		Log.CanvasSize = UDim2.fromOffset(0, Full)
+		Block.Position = offset2(0, Other)
+		Log.CanvasSize = offset2(0, Full)
 		local Limit = math.max(Full - Window, 0)
 		LastPosition = if AtBottom then Limit else math.clamp(LastPosition, 0, Limit)
 		Log.CanvasPosition = Vector2.new(0, LastPosition)
@@ -390,12 +412,12 @@ local CConsole = (function()
 		for _, Connection in LogConnections do
 			Connection:Disconnect()
 		end
-		table.clear(LogConnections)
+		tclear(LogConnections)
 		if Holder then
 			Holder:Destroy()
 		end
 		if Log and Log.Parent then
-			Log.CanvasSize = UDim2.fromOffset(0, Other)
+			Log.CanvasSize = offset2(0, Other)
 		end
 		Log, Block, Holder, Search, Container = nil, nil, nil, nil, nil
 		for _, Row in Rows do
@@ -406,12 +428,12 @@ local CConsole = (function()
 	local function Attach(Master, NewLog)
 		Detach()
 		Log, Other, AtBottom = NewLog, NewLog.CanvasSize.Y.Offset, true
-		Holder = Instance.new("Folder")
-		Block = Instance.new("Frame")
+		Holder = newObject("Folder")
+		Block = newObject("Frame")
 		Block.AutomaticSize = Enum.AutomaticSize.Y
 		Block.BackgroundTransparency = 1
-		Block.Size = UDim2.fromScale(1, 0)
-		local List = Instance.new("UIListLayout")
+		Block.Size = scale2(1, 0)
+		local List = newObject("UIListLayout")
 		List.Padding = UDim.new(0, 2)
 		List.SortOrder = Enum.SortOrder.LayoutOrder
 		List.Parent = Block
@@ -422,7 +444,7 @@ local CConsole = (function()
 		local Bar = Master:FindFirstChild("SearchBar", true)
 		Search = Bar and Bar:FindFirstChildWhichIsA("TextBox", true)
 		if Search then
-			table.insert(LogConnections, Search:GetPropertyChangedSignal("Text"):Connect(function()
+			tinsert(LogConnections, Search:GetPropertyChangedSignal("Text"):Connect(function()
 				for _, Row in Rows do
 					if Row.Frame then
 						Row.Frame.Visible = Matches(Row)
@@ -432,14 +454,14 @@ local CConsole = (function()
 			end))
 		end
 
-		table.insert(LogConnections, Block:GetPropertyChangedSignal("AbsoluteSize"):Connect(Layout))
-		table.insert(LogConnections, Log:GetPropertyChangedSignal("CanvasSize"):Connect(function()
+		tinsert(LogConnections, Block:GetPropertyChangedSignal("AbsoluteSize"):Connect(Layout))
+		tinsert(LogConnections, Log:GetPropertyChangedSignal("CanvasSize"):Connect(function()
 			if Log.CanvasSize.Y.Offset ~= Full then
 				Other = Log.CanvasSize.Y.Offset
 				Layout()
 			end
 		end))
-		table.insert(LogConnections, Log:GetPropertyChangedSignal("CanvasPosition"):Connect(function()
+		tinsert(LogConnections, Log:GetPropertyChangedSignal("CanvasPosition"):Connect(function()
 			if Log.CanvasSize.Y.Offset == Full then
 				LastPosition = Log.CanvasPosition.Y
 				AtBottom = LastPosition >= Log.AbsoluteCanvasSize.Y - Log.AbsoluteWindowSize.Y - 20
@@ -454,7 +476,7 @@ local CConsole = (function()
 	end)
 
 	if Available then
-		table.insert(Rows, {
+		tinsert(Rows, {
 			Pinned = true,
 			Order = 1000000000,
 			Title = 'Credits to <font family="rbxasset://fonts/families/Ubuntu.json" weight="bold"><font color="#FFFFFF">deb</font><font color="#00BFA5">UNC</font></font> for the Advanced logging (click to copy)',
@@ -469,12 +491,12 @@ local CConsole = (function()
 		})
 		Dirty = true
 
-		table.insert(Connections, RunService.Heartbeat:Connect(function()
+		tinsert(Connections, RunService.Heartbeat:Connect(function()
 			if not (Block and Block:IsDescendantOf(CoreGui)) then
-				if os.clock() - LastLookup < 0.25 then
+				if osclock() - LastLookup < 0.25 then
 					return
 				end
-				LastLookup = os.clock()
+				LastLookup = osclock()
 				local Master = CoreGui:FindFirstChild("DevConsoleMaster")
 				local Found = Master and Master:FindFirstChild("ClientLog", true)
 				if not Found then
@@ -488,7 +510,7 @@ local CConsole = (function()
 			if not Dirty then
 				return
 			end
-			local Start = os.clock()
+			local Start = osclock()
 			for _, Row in Rows do
 				if not Row.Frame and not Row.Failed then
 					local Success, Problem = pcall(Build, Row)
@@ -496,7 +518,7 @@ local CConsole = (function()
 						Row.Failed = true
 						warn(`cconsole: couldn't draw '{Row.Title}': {Problem}`)
 					end
-					if os.clock() - Start > 0.01 then
+					if osclock() - Start > 0.01 then
 						return
 					end
 				end
@@ -510,7 +532,7 @@ local CConsole = (function()
 			Connection:Disconnect()
 		end
 		Detach()
-		table.clear(Rows)
+		tclear(Rows)
 	end
 
 	local Count = 0
@@ -528,7 +550,7 @@ local CConsole = (function()
 			return nil
 		end
 		return function()
-			task.spawn(Function)
+			tspawn(Function)
 		end
 	end
 
@@ -541,7 +563,7 @@ local CConsole = (function()
 		local Items, Texts = {}, {Title}
 
 		local function Item(Text, ItemIcon, ItemColor, OnItemClick, ItemFace)
-			table.insert(Items, {
+			tinsert(Items, {
 				Text = Text:sub(1, MAX_CHARS),
 				Icon = if typeof(ItemIcon) == "string" then ItemIcon else Icon,
 				Color = if typeof(ItemColor) == "Color3" then ItemColor else Color,
@@ -552,7 +574,7 @@ local CConsole = (function()
 
 		if Description ~= nil then
 			Description = Clean(Description)
-			table.insert(Texts, Description)
+			tinsert(Texts, Description)
 			if not IsSimple and Description ~= "" then
 				Item(Description)
 			end
@@ -563,13 +585,13 @@ local CConsole = (function()
 				local Data = if typeof(Entry) == "table" then Entry else {text = Entry}
 				local Text = Clean(if Data.text == nil then "" else Data.text)
 				local OnItemClick = if Data.copy ~= nil then CopyHandler(Clean(Data.copy)) else Callback(Data.onclick)
-				table.insert(Texts, Text)
+				tinsert(Texts, Text)
 				local EntryIcon = Data.icon or (if Data.copy ~= nil and Icon == "" then "chain-link" else nil)
 				Item(Text, EntryIcon, Data.color, OnItemClick)
 			end
 		end
 
-		local Full_ = table.concat(Texts, "\n")
+		local Full_ = tconcat(Texts, "\n")
 		local RowClick = Callback(OnClick)
 
 		if HasCopy then
@@ -587,7 +609,7 @@ local CConsole = (function()
 		end
 
 		Count += 1
-		table.insert(Rows, #Rows, {
+		tinsert(Rows, #Rows, {
 			Order = Count,
 			Title = Title:sub(1, MAX_CHARS),
 			Color = Color,
@@ -601,7 +623,7 @@ local CConsole = (function()
 		})
 
 		if #Rows > MAX_ROWS + 1 then
-			local Oldest = table.remove(Rows, 1)
+			local Oldest = tremove(Rows, 1)
 			if Oldest.Frame then
 				Oldest.Frame:Destroy()
 				Stale = true
@@ -643,12 +665,12 @@ local CConsole = (function()
 	Library.sscucess = Library.ssuccess
 
 	function Library.open()
-		task.spawn(function()
+		tspawn(function()
 			for _ = 1, 20 do
 				if pcall(StarterGui.SetCore, StarterGui, "DevConsoleVisible", true) then
 					return
 				end
-				task.wait(0.25)
+				twait(0.25)
 			end
 		end)
 	end
@@ -673,14 +695,14 @@ local CConsole = (function()
 		}
 		local Full = {`Error: {Message}`, `Line: {ErrorLine}`}
 		if Trace then
-			table.insert(Full, Clean(Trace))
+			tinsert(Full, Clean(Trace))
 			for TraceLine in Clean(Trace):gmatch("[^\n]+") do
-				table.insert(Entries, {text = Escape(TraceLine), icon = "flag"})
+				tinsert(Entries, {text = Escape(TraceLine), icon = "flag"})
 			end
 		end
 
 		Custom(false, "An error Occured while the UI was Loading.", nil, nil, nil, Entries, true,
-			Kinds.Error.Color, Kinds.Error.Icon, table.concat(Full, "\n"), "Copy error", true, nil, warn)
+			Kinds.Error.Color, Kinds.Error.Icon, tconcat(Full, "\n"), "Copy error", true, nil, warn)
 		Library.open()
 	end
 
@@ -817,21 +839,24 @@ UbunLuaU.Animations = not ReducedMotion
 
 local function Connect(signal: RBXScriptSignal, callback: Callback): RBXScriptConnection
 	local connection = signal:Connect(callback)
-	insert(Connections, connection)
+	Connections[connection] = true
 	return connection
 end
 
-local function SafeCall(callback: Callback?, ...: any)
-	if type(callback) ~= "function" then
-		return
-	end
-	local args = table.pack(...)
-	spawn(function()
-		local ok, err = pcall(callback, table.unpack(args, 1, args.n))
+local SafeCall: (callback: Callback?, ...any) -> ()
+do
+	local function Run(callback: Callback, ...: any)
+		local ok, err = pcall(callback, ...)
 		if not ok then
 			warn("[Ubun-LuaU] Callback error: " .. tostring(err))
 		end
-	end)
+	end
+
+	function SafeCall(callback: Callback?, ...: any)
+		if type(callback) == "function" then
+			spawn(Run, callback, ...)
+		end
+	end
 end
 
 local SettingsListeners = {}
@@ -895,10 +920,10 @@ function Hide.Fit(label, entry)
 	if not entry.Base or label.Size ~= entry.Applied then
 		return
 	end
-	local base, grow = entry.Base, math.max(TextScale, 1)
+	local base, grow = entry.Base, max(TextScale, 1)
 	entry.Applied = UDim2.new(
-		base.X.Scale, math.floor(base.X.Offset * (base.X.Offset > 0 and grow or 1) + 0.5),
-		base.Y.Scale, math.floor(base.Y.Offset * (base.Y.Offset > 0 and grow or 1) + 0.5)
+		base.X.Scale, floor(base.X.Offset * (base.X.Offset > 0 and grow or 1) + 0.5),
+		base.Y.Scale, floor(base.Y.Offset * (base.Y.Offset > 0 and grow or 1) + 0.5)
 	)
 	label.Size = entry.Applied
 end
@@ -1248,170 +1273,6 @@ UbunLuaU:AddTheme("Ubuntu Light", {
 	TabHover = RGB(237, 237, 237),
 	Notification = RGB(255, 255, 255),
 	ShadowTransparency = 0.75,
-})
-
-UbunLuaU:AddTheme("Dark", {
-	Accent = RGB(76, 194, 255),
-	Background = RGB(26, 26, 30),
-	Border = RGB(58, 58, 66),
-	Element = RGB(36, 36, 42),
-	ElementHover = RGB(44, 44, 51),
-	ElementBorder = RGB(48, 48, 56),
-	Text = RGB(242, 242, 246),
-	SubText = RGB(166, 166, 178),
-	Placeholder = RGB(112, 112, 124),
-	Input = RGB(30, 30, 35),
-	InputBorder = RGB(60, 60, 70),
-	Track = RGB(58, 58, 68),
-	ToggleBorder = RGB(92, 92, 104),
-	Knob = RGB(236, 236, 241),
-	Divider = RGB(46, 46, 54),
-	TabHover = RGB(38, 38, 44),
-	Notification = RGB(30, 30, 35),
-	Success = RGB(72, 199, 116),
-	Warning = RGB(240, 180, 60),
-	Error = RGB(236, 84, 84),
-})
-
-UbunLuaU:AddTheme("Darker", {
-	Accent = RGB(124, 146, 255),
-	Background = RGB(14, 14, 17),
-	Border = RGB(40, 40, 46),
-	Element = RGB(22, 22, 26),
-	ElementHover = RGB(29, 29, 34),
-	ElementBorder = RGB(34, 34, 40),
-	Text = RGB(242, 242, 246),
-	SubText = RGB(166, 166, 178),
-	Placeholder = RGB(112, 112, 124),
-	Input = RGB(18, 18, 21),
-	InputBorder = RGB(44, 44, 52),
-	Track = RGB(44, 44, 52),
-	ToggleBorder = RGB(74, 74, 86),
-	Knob = RGB(236, 236, 241),
-	Divider = RGB(32, 32, 38),
-	TabHover = RGB(24, 24, 28),
-	Notification = RGB(20, 20, 24),
-})
-
-UbunLuaU:AddTheme("Light", {
-	Accent = RGB(0, 95, 184),
-	Background = RGB(243, 243, 246),
-	Border = RGB(214, 214, 222),
-	Element = RGB(255, 255, 255),
-	ElementHover = RGB(248, 248, 251),
-	ElementBorder = RGB(226, 226, 232),
-	Text = RGB(26, 26, 30),
-	SubText = RGB(96, 96, 108),
-	Placeholder = RGB(150, 150, 160),
-	Input = RGB(250, 250, 252),
-	InputBorder = RGB(205, 205, 214),
-	Track = RGB(204, 204, 212),
-	ToggleBorder = RGB(140, 140, 150),
-	Knob = RGB(255, 255, 255),
-	Divider = RGB(225, 225, 231),
-	TabHover = RGB(233, 233, 238),
-	Notification = RGB(251, 251, 253),
-	ShadowTransparency = 0.78,
-})
-
-UbunLuaU:AddTheme("Amethyst", {
-	Accent = RGB(177, 128, 255),
-	Background = RGB(27, 22, 36),
-	Border = RGB(62, 50, 82),
-	Element = RGB(38, 31, 51),
-	ElementHover = RGB(47, 38, 63),
-	ElementBorder = RGB(54, 44, 72),
-	Text = RGB(244, 240, 250),
-	SubText = RGB(176, 164, 196),
-	Placeholder = RGB(120, 108, 140),
-	Input = RGB(31, 25, 42),
-	InputBorder = RGB(66, 54, 88),
-	Track = RGB(64, 52, 86),
-	ToggleBorder = RGB(100, 86, 126),
-	Knob = RGB(240, 236, 248),
-	Divider = RGB(50, 41, 66),
-	TabHover = RGB(36, 29, 48),
-	Notification = RGB(31, 25, 42),
-})
-
-UbunLuaU:AddTheme("Aqua", {
-	Accent = RGB(56, 214, 204),
-	Background = RGB(17, 28, 33),
-	Border = RGB(40, 64, 72),
-	Element = RGB(24, 40, 47),
-	ElementHover = RGB(30, 50, 58),
-	ElementBorder = RGB(36, 58, 66),
-	Text = RGB(236, 248, 250),
-	SubText = RGB(150, 184, 190),
-	Placeholder = RGB(98, 128, 134),
-	Input = RGB(20, 33, 39),
-	InputBorder = RGB(44, 70, 78),
-	Track = RGB(42, 68, 76),
-	ToggleBorder = RGB(76, 110, 118),
-	Knob = RGB(232, 246, 248),
-	Divider = RGB(32, 52, 60),
-	TabHover = RGB(22, 37, 43),
-	Notification = RGB(20, 33, 39),
-})
-
-UbunLuaU:AddTheme("Rose", {
-	Accent = RGB(255, 107, 150),
-	Background = RGB(33, 21, 26),
-	Border = RGB(76, 46, 58),
-	Element = RGB(46, 30, 37),
-	ElementHover = RGB(57, 37, 46),
-	ElementBorder = RGB(68, 42, 52),
-	Text = RGB(250, 238, 242),
-	SubText = RGB(196, 164, 176),
-	Placeholder = RGB(140, 108, 120),
-	Input = RGB(38, 24, 30),
-	InputBorder = RGB(80, 50, 62),
-	Track = RGB(80, 50, 62),
-	ToggleBorder = RGB(120, 84, 98),
-	Knob = RGB(250, 236, 240),
-	Divider = RGB(62, 40, 49),
-	TabHover = RGB(42, 27, 33),
-	Notification = RGB(38, 24, 30),
-})
-
-UbunLuaU:AddTheme("Emerald", {
-	Accent = RGB(72, 214, 138),
-	Background = RGB(17, 29, 23),
-	Border = RGB(40, 68, 54),
-	Element = RGB(24, 41, 33),
-	ElementHover = RGB(30, 51, 41),
-	ElementBorder = RGB(36, 60, 48),
-	Text = RGB(236, 250, 242),
-	SubText = RGB(150, 190, 170),
-	Placeholder = RGB(98, 132, 114),
-	Input = RGB(20, 34, 27),
-	InputBorder = RGB(44, 74, 58),
-	Track = RGB(42, 72, 56),
-	ToggleBorder = RGB(76, 114, 94),
-	Knob = RGB(232, 248, 240),
-	Divider = RGB(32, 54, 43),
-	TabHover = RGB(22, 38, 30),
-	Notification = RGB(20, 34, 27),
-})
-
-UbunLuaU:AddTheme("Midnight", {
-	Accent = RGB(108, 140, 255),
-	Background = RGB(13, 17, 30),
-	Border = RGB(36, 44, 72),
-	Element = RGB(20, 26, 45),
-	ElementHover = RGB(26, 33, 56),
-	ElementBorder = RGB(32, 40, 66),
-	Text = RGB(236, 240, 252),
-	SubText = RGB(152, 162, 196),
-	Placeholder = RGB(98, 108, 140),
-	Input = RGB(16, 21, 37),
-	InputBorder = RGB(40, 50, 82),
-	Track = RGB(40, 50, 82),
-	ToggleBorder = RGB(74, 86, 124),
-	Knob = RGB(232, 236, 250),
-	Divider = RGB(28, 35, 58),
-	TabHover = RGB(18, 24, 41),
-	Notification = RGB(16, 21, 37),
 })
 
 local Bind, BindAlpha, Refresh
@@ -1834,29 +1695,13 @@ end
 
 local Icon
 do
-	local IconPaths = {
-		ChevronDown = { { 0.26, 0.38, 0.5, 0.62 }, { 0.5, 0.62, 0.74, 0.38 } },
-		ChevronRight = { { 0.38, 0.26, 0.62, 0.5 }, { 0.62, 0.5, 0.38, 0.74 } },
-		Close = { { 0.2, 0.2, 0.8, 0.8 }, { 0.8, 0.2, 0.2, 0.8 } },
-		Minus = { { 0.18, 0.5, 0.82, 0.5 } },
-		Check = { { 0.2, 0.52, 0.42, 0.72 }, { 0.42, 0.72, 0.8, 0.3 } },
-		Plus = { { 0.5, 0.2, 0.5, 0.8 }, { 0.2, 0.5, 0.8, 0.5 } },
-		Info = { { 0.5, 0.44, 0.5, 0.76 }, { 0.5, 0.25, 0.5, 0.25 } },
-		Warning = { { 0.5, 0.22, 0.5, 0.56 }, { 0.5, 0.76, 0.5, 0.76 } },
-		Maximize = { { 0.22, 0.22, 0.78, 0.22 }, { 0.78, 0.22, 0.78, 0.78 }, { 0.78, 0.78, 0.22, 0.78 }, { 0.22, 0.78, 0.22, 0.22 } },
-		Restore = {
-			{ 0.18, 0.36, 0.64, 0.36 }, { 0.64, 0.36, 0.64, 0.82 }, { 0.64, 0.82, 0.18, 0.82 }, { 0.18, 0.82, 0.18, 0.36 },
-			{ 0.36, 0.18, 0.82, 0.18 }, { 0.82, 0.18, 0.82, 0.64 },
-		},
-	}
-
 	function Icon(kind, parent, size, color, props)
 		local box = Create("Frame", { Name = kind, BackgroundTransparency = 1, Size = fromOffset(size, size), Parent = parent })
 		for key, value in props or {} do
 			box[key] = value
 		end
 		local thickness = max(1.5, floor(size / 7 + 0.5))
-		for _, path in ipairs(IconPaths[kind]) do
+		for _, path in ipairs(UbunLuaU.Enums.Glyphs[kind]) do
 			Line(box, path[1] * size, path[2] * size, path[3] * size, path[4] * size, thickness, color)
 		end
 		if kind ~= "ChevronRight" then
@@ -1964,19 +1809,37 @@ local HoverActive = {}
 local LastMouse = vector2(-1, -1)
 local Pulse = { Jobs = {} }
 
-function Pulse.Add(job)
+do
+	local queue = {}
+
+	function Pulse.Step(dt: number)
+		local jobs = Pulse.Jobs
+		clear(queue)
+		for job in jobs do
+			insert(queue, job)
+		end
+		for _, job in ipairs(queue) do
+			if jobs[job] then
+				local ok, err = pcall(job, dt)
+				if not ok then
+					jobs[job] = nil
+					warn("[Ubun-LuaU] Animation error: " .. tostring(err))
+				end
+			end
+		end
+		local connection = Pulse.Connection
+		if connection and next(jobs) == nil then
+			connection:Disconnect()
+			Connections[connection] = nil
+			Pulse.Connection = nil
+		end
+	end
+end
+
+function Pulse.Add(job: (dt: number) -> ())
 	Pulse.Jobs[job] = true
 	if not Pulse.Connection then
-		Pulse.Connection = Connect(RunService.Heartbeat, function(dt)
-			local jobs = Pulse.Jobs
-			for each in jobs do
-				each(dt)
-			end
-			if next(jobs) == nil and Pulse.Connection then
-				Pulse.Connection:Disconnect()
-				Pulse.Connection = nil
-			end
-		end)
+		Pulse.Connection = Connect(RunService.Heartbeat, Pulse.Step)
 	end
 end
 
@@ -2167,7 +2030,7 @@ do
 		end
 		if not processed then
 			local name = InputName(input)
-			for keybind in Keybinds do
+			for keybind in clone(Keybinds) do
 				keybind:_Handle(name, true)
 			end
 		end
@@ -2185,7 +2048,7 @@ do
 			return
 		end
 		local name = InputName(input)
-		for keybind in Keybinds do
+		for keybind in clone(Keybinds) do
 			keybind:_Handle(name, false)
 		end
 	end)
@@ -2474,7 +2337,7 @@ function UbunLuaU:Notify(config: (NotifyConfig | string)?)
 	local badge = Create("Frame", { Name = "Icon", Position = fromOffset(-40, 0), Size = fromOffset(28, 28), Parent = card })
 	Corner(badge, PILL)
 	Bind(badge, { BackgroundColor3 = typeColor })
-	local glyph = ({ Success = "Check", Error = "Close", Warning = "Warning" })[config.Type or ""] or "Info"
+	local glyph = UbunLuaU.Enums.NotificationGlyphs[config.Type or ""] or "Info"
 	Icon(glyph, badge, 14, "AccentText", { AnchorPoint = vector2(0.5, 0.5), Position = fromScale(0.5, 0.5) })
 
 	local stack = Create("Frame", {
@@ -3105,10 +2968,7 @@ end
 function Element:_Release()
 	for _, connection in ipairs(self._connections or {}) do
 		connection:Disconnect()
-		local index = find(Connections, connection)
-		if index then
-			remove(Connections, index)
-		end
+		Connections[connection] = nil
 	end
 	self._connections = nil
 end
@@ -6519,13 +6379,6 @@ do
 		return button, face
 	end
 
-	local ControlIcons = {
-		Minus = 15698701198,
-		Maximize = 104249430704982,
-		Restore = 133914337903555,
-		Close = 130629964514885,
-	}
-
 	local function RoundButton(parent, name, iconKind, size, hit, order)
 		local button, face = ControlButton(parent, name, size, hit, order)
 		Corner(face, PILL)
@@ -6536,7 +6389,7 @@ do
 				Position = fromScale(0.5, 0.5),
 				Size = fromOffset(12, 12),
 				BackgroundTransparency = 1,
-				Image = "rbxassetid://" .. ControlIcons[kind],
+				Image = "rbxassetid://" .. UbunLuaU.Enums.Images[kind],
 				ZIndex = 3,
 				Parent = face,
 			})
@@ -6546,14 +6399,8 @@ do
 		return button, icon(iconKind), icon
 	end
 
-	local LightColors = {
-		Close = RGB(255, 95, 87),
-		Minimize = RGB(254, 188, 46),
-		Maximize = RGB(40, 200, 64),
-	}
-
 	local function LightButton(parent, name, size, hit, order)
-		local button, face = ControlButton(parent, name, size, hit, order, LightColors[name])
+		local button, face = ControlButton(parent, name, size, hit, order, UbunLuaU.Enums.WindowButtonColors[name])
 		Corner(face, PILL)
 		Create("UIStroke", { Color = BLACK, Transparency = 0.82, Parent = face })
 		return button
@@ -6664,7 +6511,6 @@ do
 			Maximized = false,
 			SearchOpen = false,
 			SidebarCollapsed = false,
-			_token = 0,
 			_query = "",
 			_listTop = 0,
 			_elements = {},
@@ -6689,7 +6535,7 @@ do
 			Position = fromScale(0.5, 0.5),
 			Size = udim2(1, 47, 1, 47),
 			BackgroundTransparency = 1,
-			Image = "rbxassetid://6014261993",
+			Image = "rbxassetid://" .. UbunLuaU.Enums.Images.Shadow,
 			ScaleType = Enum.ScaleType.Slice,
 			SliceCenter = Rect.new(49, 49, 450, 450),
 			ZIndex = 0,
@@ -6711,7 +6557,6 @@ do
 		})
 		Corner(main, radius)
 		Stroke(main, "Border")
-		local fade = Create("CanvasGroup", { Name = "Fade", BackgroundTransparency = 1, Size = fromScale(1, 1), Parent = body })
 
 		local function shell()
 			return clamp(Clearness(), 0, 0.9)
@@ -7001,7 +6846,6 @@ do
 			Parent = main,
 		})
 		local pages = Create("Frame", { Name = "Pages", BackgroundTransparency = 1, ClipsDescendants = true, Size = fromScale(1, 1), ZIndex = 2, Parent = content })
-		window._pageFade = Create("CanvasGroup", { Name = "Transition", BackgroundTransparency = 1, Size = fromScale(1, 1), ZIndex = 2, Parent = pages })
 
 		local handles = {}
 		local outside, inside = IsMobile and 14 or 6, IsMobile and 10 or 4
@@ -7034,7 +6878,7 @@ do
 		window.Topbar, window.TabList, window.PageTitle, window.Pages = topbar, tabList, pageTitle, pages
 		window.Logo, window._titleRow = logo, titleRow
 		window._lens, window._home, window._handles = lens, holder.Position, handles
-		window._fade, window._shadow = fade, shadow
+		window._shadow = shadow
 		window._searchButton, window._menuButton = searchButton, menuButton
 		window._maximizeIcon, window._restoreIcon = maximizeIcon, restoreIcon
 		window._zones = { Left = leftZone, Right = rightZone, Sidebar = sidebar, Content = content, Rule = sideRule }
@@ -7403,96 +7247,224 @@ function Window:_UpdateScale()
 	end
 end
 
-function Window:SetScale(value)
+function Window:SetScale(value: number)
 	self.UserScale = clamp(tonumber(value) or 1, 0.3, 2)
 	self:_UpdateScale()
 	SettingsChanged()
 	return self
 end
 
-function Window:_Fade(visible, duration)
-	self._fadeToken = (self._fadeToken or 0) + 1
-	local token = self._fadeToken
-	local fade, main, shadow = self._fade, self.Main, self._shadow
-	local shadowAlpha = AlphaRegistry[shadow] and AlphaRegistry[shadow].ImageTransparency() or 0.45
-	if not UbunLuaU.Animations then
-		main.Parent = visible and self.Body or fade
-		fade.GroupTransparency = visible and 0 or 1
-		shadow.ImageTransparency = visible and shadowAlpha or 1
-		return 0
+do
+	local Morph = {}
+
+	function Morph.Tween(object: Instance, seconds: number, style: Enum.EasingStyle, direction: Enum.EasingDirection, props: { [string]: any })
+		TweenService:Create(object, newTweenInfo(seconds, style, direction), props):Play()
 	end
-	if main.Parent ~= fade then
-		fade.GroupTransparency = visible and 1 or 0
-		main.Parent = fade
+
+	function Morph.Cancel(window)
+		local ghost: Ghost? = window._morph
+		window._morph = nil
+		if ghost then
+			ghost.Frame:Destroy()
+		end
 	end
-	Tween(shadow, { ImageTransparency = visible and shadowAlpha or 1 }, duration)
-	local _, time = Tween(fade, { GroupTransparency = visible and 0 or 1 }, duration)
-	if visible then
-		delay(time, function()
-			if token == self._fadeToken then
-				main.Parent = self.Body
-				fade.GroupTransparency = 0
+
+	function Morph.Pill(window): (Vector2?, Vector2?)
+		local center = window:_ButtonCenter()
+		if not center then
+			return nil, nil
+		end
+		local size = window.ToggleButton.AbsoluteSize
+		if size.X < 1 or size.Y < 1 then
+			size = vector2(110, IsMobile and 36 or 32) * window.BaseScale
+			center += vector2(0, size.Y / 2)
+		end
+		return center, size
+	end
+
+	function Morph.Build(window, center: Vector2, size: Vector2, radius: UDim): Ghost
+		local alpha = clamp(Clearness(), 0, 0.9)
+		local frame = Create("Frame", {
+			Name = "Morph",
+			AnchorPoint = vector2(0.5, 0.5),
+			Position = fromOffset(center.X, center.Y),
+			Size = fromOffset(size.X, size.Y),
+			BackgroundColor3 = Theme.Headerbar,
+			BackgroundTransparency = alpha,
+			ZIndex = 80,
+			Parent = window.Gui,
+		})
+		local page = Create("Frame", {
+			Name = "Page",
+			AnchorPoint = vector2(0.5, 1),
+			Position = udim2(0.5, 0, 1, -3),
+			Size = udim2(1, -6, 0.86, -3),
+			BackgroundColor3 = Theme.Background,
+			BackgroundTransparency = alpha,
+			ZIndex = 81,
+			Parent = frame,
+		})
+		Create("UICorner", { CornerRadius = udim(0, window.Radius), Parent = page })
+		return {
+			Frame = frame,
+			Page = page,
+			Corner = Create("UICorner", { CornerRadius = radius, Parent = frame }),
+			Stroke = Create("UIStroke", { Color = Theme.Accent, Thickness = 2, Transparency = 0.1, Parent = frame }),
+			Title = Create("TextLabel", {
+				Name = "Title",
+				AnchorPoint = vector2(0.5, 0.5),
+				Position = fromScale(0.5, 0.5),
+				Size = udim2(1, -16, 0, 20),
+				BackgroundTransparency = 1,
+				Text = window.Title,
+				TextColor3 = Theme.Text,
+				TextSize = 15,
+				Weight = "SemiBold",
+				ZIndex = 82,
+				Parent = frame,
+			}),
+		}
+	end
+
+	function Morph.Ring(window, center: Vector2, size: Vector2, seconds: number)
+		local ring = Create("Frame", {
+			Name = "Ring",
+			AnchorPoint = vector2(0.5, 0.5),
+			Position = fromOffset(center.X, center.Y),
+			Size = fromOffset(size.X, size.Y),
+			BackgroundTransparency = 1,
+			ZIndex = 89,
+			Parent = window.Gui,
+		})
+		Create("UICorner", { CornerRadius = PILL, Parent = ring })
+		local stroke = Create("UIStroke", { Color = Theme.Accent, Thickness = 2, Parent = ring })
+		Morph.Tween(ring, seconds, Enum.EasingStyle.Quint, OUT, { Size = fromOffset(size.X + 44, size.Y + 28) })
+		Morph.Tween(stroke, seconds, Enum.EasingStyle.Quad, OUT, { Transparency = 1 })
+		delay(seconds, ring.Destroy, ring)
+	end
+
+	function Morph.Play(window, showing: boolean): number
+		local view, home = window.Gui.AbsoluteSize, window._home
+		local bigCenter = vector2(home.X.Scale * view.X + home.X.Offset, home.Y.Scale * view.Y + home.Y.Offset)
+		local bigSize: Vector2 = window.Size * window.BaseScale
+		local bigRadius = udim(0, window.Radius * window.BaseScale)
+		local pillCenter, pillSize = Morph.Pill(window)
+		local hasPill = pillCenter ~= nil
+		local smallCenter: Vector2 = pillCenter or bigCenter
+		local smallSize: Vector2 = pillSize or bigSize * 0.86
+		local smallRadius = hasPill and udim(0, smallSize.Y / 2) or bigRadius
+
+		local fromCenter = showing and smallCenter or bigCenter
+		local fromSize = showing and smallSize or bigSize
+		local fromRadius = showing and smallRadius or bigRadius
+		local previous: Ghost? = window._morph
+		if previous then
+			local position, size = previous.Frame.Position, previous.Frame.Size
+			fromCenter = vector2(position.X.Offset, position.Y.Offset)
+			fromSize = vector2(size.X.Offset, size.Y.Offset)
+			fromRadius = previous.Corner.CornerRadius
+			Morph.Cancel(window)
+		end
+
+		local speed = max(UbunLuaU.AnimationSpeed, 0.05)
+		local seconds = (showing and 0.32 or 0.3) / speed
+		local alpha = clamp(Clearness(), 0, 0.9)
+		local ghost = Morph.Build(window, fromCenter, fromSize, fromRadius)
+		window._morph = ghost
+		window.Holder.Visible = false
+
+		local quint, back = Enum.EasingStyle.Quint, Enum.EasingStyle.Back
+		local sizing = showing and OUT or Enum.EasingDirection.InOut
+		local goal = showing and bigCenter or smallCenter
+		local goalSize = showing and bigSize or smallSize
+		Morph.Tween(ghost.Frame, seconds, quint, sizing, { Size = fromOffset(goalSize.X, goalSize.Y) })
+		Morph.Tween(ghost.Frame, seconds, back, showing and OUT or Enum.EasingDirection.In, { Position = fromOffset(goal.X, goal.Y) })
+		Morph.Tween(ghost.Corner, seconds, quint, sizing, { CornerRadius = showing and bigRadius or smallRadius })
+
+		if showing then
+			ghost.Page.BackgroundTransparency = 1
+			Morph.Tween(ghost.Page, seconds, quint, OUT, { BackgroundTransparency = alpha })
+			if not hasPill then
+				ghost.Frame.BackgroundTransparency = 1
+				Morph.Tween(ghost.Frame, seconds * 0.6, quint, OUT, { BackgroundTransparency = alpha })
 			end
+		else
+			Morph.Tween(ghost.Page, seconds * 0.6, quint, OUT, { BackgroundTransparency = 1 })
+			if not hasPill then
+				Morph.Tween(ghost.Frame, seconds, quint, OUT, { BackgroundTransparency = 1 })
+				Morph.Tween(ghost.Stroke, seconds, quint, OUT, { Transparency = 1 })
+				Morph.Tween(ghost.Title, seconds * 0.7, quint, OUT, { TextTransparency = 1 })
+			end
+		end
+
+		delay(seconds, function()
+			if window._morph ~= ghost then
+				return
+			end
+			if not showing then
+				Morph.Cancel(window)
+				if hasPill then
+					Morph.Ring(window, smallCenter, smallSize, 0.35 / speed)
+				end
+				return
+			end
+			window.Holder.Visible = true
+			local out = 0.14 / speed
+			Morph.Tween(ghost.Frame, out, quint, OUT, { BackgroundTransparency = 1 })
+			Morph.Tween(ghost.Page, out, quint, OUT, { BackgroundTransparency = 1 })
+			Morph.Tween(ghost.Stroke, out, quint, OUT, { Transparency = 1 })
+			Morph.Tween(ghost.Title, out, quint, OUT, { TextTransparency = 1 })
+			delay(out, function()
+				if window._morph == ghost then
+					Morph.Cancel(window)
+				end
+			end)
 		end)
+		return seconds
 	end
-	return time
-end
 
-function Window:Show()
-	if self.Destroyed then
-		return self
+	local function Animated(window): boolean
+		return UbunLuaU.Animations and window.Gui.AbsoluteSize.X > 0
 	end
-	self._token += 1
-	local wasHidden = not self.Visible
-	self.Visible = true
-	self.Holder.Visible = true
-	local origin = self._genie and self:_ButtonCenter()
-	if wasHidden and origin and UbunLuaU.Animations then
-		self.Holder.Position = fromOffset(origin.X, origin.Y)
-		self.UIScale.Scale = self.BaseScale * 0.1
-		Tween(self.Holder, { Position = self._home }, 0.38)
-		Tween(self.UIScale, { Scale = self.BaseScale }, 0.38)
-	else
+
+	function Window:_CancelMorph()
+		Morph.Cancel(self)
+	end
+
+	function Window:Show()
+		if self.Destroyed then
+			return self
+		end
+		local wasHidden = not self.Visible
+		self.Visible = true
 		self.Holder.Position = self._home
-		if wasHidden then
-			self.UIScale.Scale = self.BaseScale * 0.97
+		self.UIScale.Scale = self.BaseScale
+		if wasHidden and Animated(self) then
+			Morph.Play(self, true)
+		elseif wasHidden or not self._morph then
+			Morph.Cancel(self)
+			self.Holder.Visible = true
 		end
-		Tween(self.UIScale, { Scale = self.BaseScale }, 0.3)
-	end
-	self:_Fade(true, 0.26)
-	self._genie = false
-	self:_UpdateToggleButton()
-	return self
-end
-
-function Window:Hide()
-	if self.Destroyed or not self.Visible then
+		self:_UpdateToggleButton()
 		return self
 	end
-	self._token += 1
-	local token = self._token
-	self.Visible = false
-	HideTooltip()
-	local target = self:_ButtonCenter()
-	local time
-	if target and UbunLuaU.Animations then
-		self._genie = true
-		Tween(self.Holder, { Position = fromOffset(target.X, target.Y) }, 0.32)
-		time = select(2, Tween(self.UIScale, { Scale = self.BaseScale * 0.1 }, 0.32))
-		self:_Fade(false, 0.26)
-		self:_UpdateToggleButton(time * 0.6)
-	else
-		self._genie = false
-		Tween(self.UIScale, { Scale = self.BaseScale * 0.97 }, 0.22)
-		time = self:_Fade(false, 0.22)
-		self:_UpdateToggleButton()
-	end
-	delay(time, function()
-		if token == self._token and not self.Visible then
-			self.Holder.Visible = false
+
+	function Window:Hide()
+		if self.Destroyed or not self.Visible then
+			return self
 		end
-	end)
-	return self
+		self.Visible = false
+		HideTooltip()
+		if Animated(self) then
+			local seconds = Morph.Play(self, false)
+			self:_UpdateToggleButton(self:_ButtonCenter() and seconds * 0.85 or 0)
+		else
+			Morph.Cancel(self)
+			self.Holder.Visible = false
+			self:_UpdateToggleButton()
+		end
+		return self
+	end
 end
 
 function Window:Toggle()
@@ -7502,7 +7474,7 @@ function Window:Toggle()
 	return self:Show()
 end
 
-function Window:Minimize(state)
+function Window:Minimize(state: boolean?)
 	if state == nil then
 		state = self.Visible
 	end
@@ -7512,7 +7484,7 @@ function Window:Minimize(state)
 	return self:Show()
 end
 
-function Window:Maximize(state, instant)
+function Window:Maximize(state: boolean?, instant: boolean?)
 	if state == nil then
 		state = not self.Maximized
 	end
@@ -7871,31 +7843,15 @@ function Window:SelectTab(tab)
 	return self
 end
 
-function Window:_ShowPage(page, direction)
-	self._pageToken = (self._pageToken or 0) + 1
-	local token = self._pageToken
-	local fade = self._pageFade
-	for _, child in ipairs(fade:GetChildren()) do
-		if child ~= page and child:IsA("ScrollingFrame") then
-			child.Parent = self.Pages
-		end
-	end
+function Window:_ShowPage(page: GuiObject, direction: number)
+	page.Parent = self.Pages
 	page.Visible = true
 	if not UbunLuaU.Animations then
-		page.Parent = self.Pages
 		Set(page, { Position = fromOffset(0, 0) })
 		return
 	end
-	page.Parent = fade
 	Set(page, { Position = fromOffset(28 * direction, 0) })
-	fade.GroupTransparency = 1
-	Tween(page, { Position = fromOffset(0, 0) }, 0.38)
-	local _, time = Tween(fade, { GroupTransparency = 0 }, 0.3)
-	delay(time, function()
-		if token == self._pageToken and page.Parent == fade then
-			page.Parent = self.Pages
-		end
-	end)
+	Tween(page, { Position = fromOffset(0, 0) }, 0.3)
 end
 
 function Window:_Filter(query)
@@ -8082,6 +8038,7 @@ function Window:Destroy()
 	end
 	self.Destroyed = true
 	self.Visible = false
+	self:_CancelMorph()
 	for element in self._elements do
 		Keybinds[element] = nil
 		element:_Release()
@@ -8101,7 +8058,7 @@ function Window:Destroy()
 	self.Holder:Destroy()
 end
 
-function UbunLuaU:SetRightToLeft(state)
+function UbunLuaU:SetRightToLeft(state: boolean)
 	state = state == true
 	if state ~= self.RightToLeft then
 		self.RightToLeft = state
@@ -8121,7 +8078,7 @@ function UbunLuaU:SetRightToLeft(state)
 end
 UbunLuaU.SetInverted = UbunLuaU.SetRightToLeft
 
-function UbunLuaU:SetTheme(name)
+function UbunLuaU:SetTheme(name: string)
 	if not self.Themes[name] then
 		warn("[Ubun-LuaU] Unknown theme: " .. tostring(name))
 		return false
@@ -8134,19 +8091,19 @@ function UbunLuaU:SetTheme(name)
 	return true
 end
 
-function UbunLuaU:SetAccent(color)
+function UbunLuaU:SetAccent(color: Color3)
 	self.Accent = typeof(color) == "Color3" and color or nil
 	BuildTheme(self.ThemeName)
 	QueueApply()
 end
 
-function UbunLuaU:SetTransparent(enabled)
+function UbunLuaU:SetTransparent(enabled: boolean)
 	self.Transparent = enabled == true
 	ApplyAlpha()
 	SettingsChanged()
 end
 
-function UbunLuaU:SetTransparency(value)
+function UbunLuaU:SetTransparency(value: number)
 	value = clamp(tonumber(value) or 0, 0, 0.9)
 	if value > 0 then
 		self.Transparency = value
@@ -8156,7 +8113,7 @@ function UbunLuaU:SetTransparency(value)
 	SettingsChanged()
 end
 
-function UbunLuaU:SetAnimations(enabled)
+function UbunLuaU:SetAnimations(enabled: boolean)
 	self.Animations = enabled ~= false
 	SettingsChanged()
 end
@@ -8198,13 +8155,13 @@ do
 	end
 end
 
-function UbunLuaU:SetTextScale(scale)
+function UbunLuaU:SetTextScale(scale: number)
 	TextScale = clamp(tonumber(scale) or 1, 0.8, 1.4)
 	ApplyTypography()
 	SettingsChanged()
 end
 
-function UbunLuaU:SetRoundness(scale)
+function UbunLuaU:SetRoundness(scale: number)
 	Roundness = clamp(tonumber(scale) or 1, 0, 2)
 	for corner, base in CornerRegistry do
 		if corner.Parent == nil then
@@ -8223,7 +8180,7 @@ function UbunLuaU:SetRoundness(scale)
 	SettingsChanged()
 end
 
-function UbunLuaU:SetColor(key, color)
+function UbunLuaU:SetColor(key: string, color: Color3?)
 	self.Overrides[key] = typeof(color) == "Color3" and color or nil
 	BuildTheme(self.ThemeName)
 	QueueApply()
@@ -8262,7 +8219,7 @@ function UbunLuaU:Destroy()
 	for _, callback in ipairs(self._unload) do
 		pcall(callback)
 	end
-	for _, connection in ipairs(Connections) do
+	for connection in Connections do
 		pcall(function()
 			connection:Disconnect()
 		end)
@@ -8412,7 +8369,10 @@ do
 		}
 	end
 
-	function UbunLuaU:SetFolder(folder)
+	function UbunLuaU:SetFolder(folder: string)
+		if type(folder) ~= "string" or folder == "" then
+			return
+		end
 		self.Folder = folder
 	end
 
@@ -8430,7 +8390,10 @@ do
 		return data
 	end
 
-	function UbunLuaU:SaveConfig(name)
+	function UbunLuaU:SaveConfig(name: string): (boolean, string?)
+		if self.Unloaded then
+			return false, "The library is unloaded."
+		end
 		name = CleanName(name)
 		if name == "" then
 			return false, "Enter a config name first."
@@ -8438,7 +8401,12 @@ do
 		if not File.Supported() then
 			return false, Unsupported
 		end
-		local encoded = HttpService:JSONEncode({ Version = 1, Flags = self:Serialize() })
+		local encodedOk, encoded = pcall(function()
+			return HttpService:JSONEncode({ Version = 1, Flags = self:Serialize() })
+		end)
+		if not encodedOk then
+			return false, "Couldn't encode the settings: " .. tostring(encoded)
+		end
 		local ok, err = File.Write(self:_ConfigPath(name), encoded)
 		if not ok then
 			return false, tostring(err or "Couldn't write the file.")
@@ -8451,35 +8419,87 @@ do
 		return true
 	end
 
-	function UbunLuaU:LoadConfig(name)
+	function UbunLuaU:_ReadConfig(name: string): ({ [string]: any }?, string?)
 		name = CleanName(name)
 		if not File.Supported() then
-			return false, Unsupported
+			return nil, Unsupported
 		end
 		local raw = name ~= "" and File.Read(self:_ConfigPath(name))
 		if not raw then
-			return false, "Config \"" .. name .. "\" was not found."
+			return nil, "Config \"" .. name .. "\" was not found."
 		end
 		local ok, decoded = pcall(HttpService.JSONDecode, HttpService, raw)
 		if not ok or type(decoded) ~= "table" then
-			return false, "Config \"" .. name .. "\" is corrupted."
+			return nil, "Config \"" .. name .. "\" is corrupted."
 		end
 		local flags = decoded.Flags or decoded
-		local function load(flag, value)
-			local element = self.Options[flag]
-			if element and element.Save and element._Load then
-				pcall(element._Load, element, value)
+		if type(flags) ~= "table" then
+			return nil, "Config \"" .. name .. "\" is corrupted."
+		end
+		return flags
+	end
+
+	function UbunLuaU:_LoadFlag(flag: string, value: any)
+		local element = self.Options[flag]
+		if element and element.Save and element._Load then
+			local ok, err = pcall(element._Load, element, value)
+			if not ok then
+				warn("[Ubun-LuaU] Couldn't load \"" .. tostring(flag) .. "\": " .. tostring(err))
 			end
 		end
-		if flags.UbunLuaUTheme ~= nil then
-			load("UbunLuaUTheme", flags.UbunLuaUTheme)
+	end
+
+	function UbunLuaU:_ApplyConfig(name: string, token: number, perFrame: number?): (boolean, string?)
+		local flags, err = self:_ReadConfig(name)
+		if not flags then
+			return false, err
 		end
+		if flags.UbunLuaUTheme ~= nil then
+			self:_LoadFlag("UbunLuaUTheme", flags.UbunLuaUTheme)
+		end
+		local count = 0
 		for flag, value in flags do
 			if flag ~= "UbunLuaUTheme" then
-				load(flag, value)
+				self:_LoadFlag(flag, value)
+				count += 1
+				if perFrame and count % perFrame == 0 then
+					task.wait()
+					if self.Unloaded or token ~= self._loadToken then
+						return false, "Loading was cancelled."
+					end
+				end
 			end
 		end
 		return true
+	end
+
+	function UbunLuaU:LoadConfig(name: string): (boolean, string?)
+		self._loadToken = (self._loadToken or 0) + 1
+		return self:_ApplyConfig(name, self._loadToken)
+	end
+
+	function UbunLuaU:LoadConfigAsync(name: string, callback: ConfigCallback?, perFrame: number?): thread
+		self._loadToken = (self._loadToken or 0) + 1
+		local token = self._loadToken
+		return defer(function()
+			if self.Unloaded or token ~= self._loadToken then
+				SafeCall(callback, false, "Loading was cancelled.")
+				return
+			end
+			SafeCall(callback, self:_ApplyConfig(name, token, max(floor(perFrame or 8), 1)))
+		end)
+	end
+
+	function UbunLuaU:SaveConfigAsync(name: string, callback: ConfigCallback?): thread
+		return defer(function()
+			SafeCall(callback, self:SaveConfig(name))
+		end)
+	end
+
+	function UbunLuaU:ListConfigsAsync(callback: (names: { string }) -> ()): thread
+		return defer(function()
+			SafeCall(callback, self:ListConfigs())
+		end)
 	end
 
 	function UbunLuaU:DeleteConfig(name)
@@ -8551,6 +8571,15 @@ do
 			return false, "No autoload config set."
 		end
 		return self:LoadConfig(name)
+	end
+
+	function UbunLuaU:LoadAutoloadAsync(callback: ConfigCallback?): thread?
+		local name = self:GetAutoload()
+		if not name then
+			SafeCall(callback, false, "No autoload config set.")
+			return nil
+		end
+		return self:LoadConfigAsync(name, callback)
 	end
 
 	local AccentPresets = {
@@ -9179,6 +9208,151 @@ do
 end
 
 UbunLuaU.cconsole = CConsole
+
+UbunLuaU.ThemeIds = table.freeze({
+	Dark = "Ubuntu Dark",
+	Light = "Ubuntu Light",
+})
+
+UbunLuaU.ThemeColors = table.freeze({
+	Accent = "Accent",
+	Background = "Background",
+	Element = "Element",
+	Text = "Text",
+	SubText = "SubText",
+	Success = "Success",
+	Warning = "Warning",
+	Error = "Error",
+})
+
+UbunLuaU.Accents = table.freeze({
+	Orange = RGB(233, 84, 32),
+	Bark = RGB(120, 120, 89),
+	Sage = RGB(101, 123, 105),
+	Olive = RGB(75, 133, 1),
+	Viridian = RGB(3, 135, 91),
+	PrussianGreen = RGB(48, 130, 128),
+	Blue = RGB(0, 115, 229),
+	Purple = RGB(119, 100, 216),
+	Magenta = RGB(179, 76, 179),
+	Red = RGB(218, 52, 80),
+})
+
+UbunLuaU.ButtonStyles = table.freeze({ Default = "Default", Primary = "Primary", Danger = "Danger" })
+UbunLuaU.DialogStyles = table.freeze({ Default = "Default", Suggested = "Suggested", Danger = "Danger" })
+UbunLuaU.ToggleStyles = table.freeze({ Switch = "Switch", Checkbox = "Checkbox" })
+UbunLuaU.KeybindModes = table.freeze({ Toggle = "Toggle", Hold = "Hold", Always = "Always" })
+UbunLuaU.NotificationTypes = table.freeze({ Info = "Info", Success = "Success", Warning = "Warning", Error = "Error" })
+UbunLuaU.NotificationPositions = table.freeze({ Top = "Top", Bottom = "Bottom" })
+UbunLuaU.ControlStyles = table.freeze({ Ubuntu = "Ubuntu", MacOS = "macOS" })
+UbunLuaU.ToggleButtonModes = table.freeze({ Auto = "Auto", Always = "Always", Never = "Never" })
+
+UbunLuaU.FontPresets = table.freeze({
+	Ubuntu = "Ubuntu",
+	Gotham = "Gotham",
+	BuilderSans = "Builder Sans",
+	SourceSans = "Source Sans",
+	RobotoMono = "Roboto Mono",
+	Code = "Code",
+	Nunito = "Nunito",
+	Oswald = "Oswald",
+	Michroma = "Michroma",
+	Arcade = "Arcade",
+})
+
+UbunLuaU.WeightPresets = table.freeze({
+	Thin = "Thin",
+	ExtraLight = "Extra Light",
+	Light = "Light",
+	Regular = "Regular",
+	Medium = "Medium",
+	SemiBold = "Semi Bold",
+	Bold = "Bold",
+	ExtraBold = "Extra Bold",
+	Heavy = "Heavy",
+})
+
+UbunLuaU.ToggleKeys = table.freeze({
+	RightControl = Enum.KeyCode.RightControl,
+	RightShift = Enum.KeyCode.RightShift,
+	Insert = Enum.KeyCode.Insert,
+	End = Enum.KeyCode.End,
+	F4 = Enum.KeyCode.F4,
+})
+
+UbunLuaU.WindowSizes = table.freeze({
+	Compact = vector2(480, 340),
+	Mobile = vector2(520, 340),
+	Default = vector2(620, 460),
+	Large = vector2(760, 540),
+})
+
+UbunLuaU.SpeedPresets = table.freeze({ Slow = 0.5, Normal = 0.75, Fast = 1.25, Snappy = 2 })
+UbunLuaU.TextScales = table.freeze({ Small = 0.9, Normal = 1, Large = 1.2 })
+UbunLuaU.RoundnessPresets = table.freeze({ Square = 0, Normal = 1, Round = 1.6 })
+UbunLuaU.TransparencyPresets = table.freeze({ Light = 0.15, Normal = 0.25, Strong = 0.5 })
+
+UbunLuaU.ConsoleKinds = table.freeze({ Print = "print", Info = "info", Success = "success", Warn = "warn", Error = "error" })
+
+do
+	local enums: { [string]: { [string]: any } } = {
+		Icons = CConsole.enum.icons,
+		Images = {
+			Minus = 15698701198,
+			Maximize = 104249430704982,
+			Restore = 133914337903555,
+			Close = 130629964514885,
+			Shadow = 6014261993,
+		},
+		Glyphs = {
+			ChevronDown = { { 0.26, 0.38, 0.5, 0.62 }, { 0.5, 0.62, 0.74, 0.38 } },
+			ChevronRight = { { 0.38, 0.26, 0.62, 0.5 }, { 0.62, 0.5, 0.38, 0.74 } },
+			Close = { { 0.2, 0.2, 0.8, 0.8 }, { 0.8, 0.2, 0.2, 0.8 } },
+			Minus = { { 0.18, 0.5, 0.82, 0.5 } },
+			Check = { { 0.2, 0.52, 0.42, 0.72 }, { 0.42, 0.72, 0.8, 0.3 } },
+			Plus = { { 0.5, 0.2, 0.5, 0.8 }, { 0.2, 0.5, 0.8, 0.5 } },
+			Info = { { 0.5, 0.44, 0.5, 0.76 }, { 0.5, 0.25, 0.5, 0.25 } },
+			Warning = { { 0.5, 0.22, 0.5, 0.56 }, { 0.5, 0.76, 0.5, 0.76 } },
+			Maximize = { { 0.22, 0.22, 0.78, 0.22 }, { 0.78, 0.22, 0.78, 0.78 }, { 0.78, 0.78, 0.22, 0.78 }, { 0.22, 0.78, 0.22, 0.22 } },
+			Restore = {
+				{ 0.18, 0.36, 0.64, 0.36 }, { 0.64, 0.36, 0.64, 0.82 }, { 0.64, 0.82, 0.18, 0.82 }, { 0.18, 0.82, 0.18, 0.36 },
+				{ 0.36, 0.18, 0.82, 0.18 }, { 0.82, 0.18, 0.82, 0.64 },
+			},
+		},
+		WindowButtonColors = {
+			Close = RGB(255, 95, 87),
+			Minimize = RGB(254, 188, 46),
+			Maximize = RGB(40, 200, 64),
+		},
+		NotificationGlyphs = {
+			Success = "Check",
+			Error = "Close",
+			Warning = "Warning",
+			Info = "Info",
+		},
+		FontFiles = {
+			Ubuntu = "rbxasset://fonts/families/Ubuntu.json",
+			Montserrat = "rbxasset://fonts/families/Montserrat.json",
+			BuilderIcons = "rbxasset://LuaPackages/Packages/_Index/BuilderIcons/BuilderIcons/BuilderIcons.json",
+		},
+	}
+	local ok, result = pcall(function()
+		return loadstring(game:HttpGet("https://raw.githubusercontent.com/notgatoooo/Ubun-LuaU/refs/heads/main/src/enums.lua"))()
+	end)
+	if ok and type(result) == "table" then
+		for name, values in result do
+			local merged = if enums[name] then clone(enums[name]) else {}
+			for key, value in values do
+				merged[key] = value
+			end
+			enums[name] = table.freeze(merged)
+		end
+	else
+		warn("[Ubun-LuaU] Couldn't load enums.lua, using the built-in copies: " .. tostring(result))
+	end
+	UbunLuaU.Enums = table.freeze(enums)
+	CConsole.enum = { icons = enums.Icons }
+end
 
 do
 	local function Guard(original)
