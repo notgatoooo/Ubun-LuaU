@@ -43,7 +43,6 @@ type Ghost = {
 	Corner: UICorner,
 	Stroke: UIStroke,
 	Page: Frame,
-	Title: TextLabel,
 	Sidebar: Frame,
 	Content: { Frame },
 	Job: ((dt: number) -> ())?,
@@ -992,7 +991,7 @@ local function MirrorValue(key, value)
 	return value
 end
 
-local Running = setmetatable({}, { __mode = "k" })
+local Running = Hide.Keep()
 local TweenInfos = {}
 local CUBIC, OUT = Enum.EasingStyle.Cubic, Enum.EasingDirection.Out
 
@@ -6885,6 +6884,16 @@ do
 		window.Topbar, window.TabList, window.PageTitle, window.Pages = topbar, tabList, pageTitle, pages
 		window.Logo, window._titleRow = logo, titleRow
 		window._lens, window._home, window._handles = lens, holder.Position, handles
+		window._titleOut = Text(rightZone, "", 14, "Bold", "Text", {
+			Name = "PageTitleOut",
+			AnchorPoint = vector2(0.5, 0.5),
+			Position = fromScale(0.5, 0.5),
+			Size = udim2(1, -(controlsWidth * 2 + 16), 0, 20),
+			TextXAlignment = XALIGN.Center,
+			TextTruncate = Enum.TextTruncate.AtEnd,
+			Visible = false,
+			ZIndex = 3,
+		})
 		window._shadow = shadow
 		window._searchButton, window._menuButton = searchButton, menuButton
 		window._maximizeIcon, window._restoreIcon = maximizeIcon, restoreIcon
@@ -7338,19 +7347,6 @@ do
 			},
 			Corner = Create("UICorner", { CornerRadius = radius, Parent = frame }),
 			Stroke = Create("UIStroke", { Color = Theme.Accent, Thickness = 2, Transparency = 0.1, Parent = frame }),
-			Title = Create("TextLabel", {
-				Name = "Title",
-				AnchorPoint = vector2(0.5, 0.5),
-				Position = fromScale(0.5, 0.5),
-				Size = udim2(1, -16, 0, 20),
-				BackgroundTransparency = 1,
-				Text = window.Title,
-				TextColor3 = Theme.Text,
-				TextSize = 15,
-				Weight = "SemiBold",
-				ZIndex = 82,
-				Parent = frame,
-			}),
 		}
 	end
 
@@ -7384,7 +7380,6 @@ do
 			Morph.Tween(block, out, quint, OUT, { BackgroundTransparency = 1 })
 		end
 		Morph.Tween(ghost.Stroke, out, quint, OUT, { Transparency = 1 })
-		Morph.Tween(ghost.Title, out, quint, OUT, { TextTransparency = 1 })
 		delay(out, function()
 			if window._morph == ghost then
 				Morph.Cancel(window)
@@ -7460,7 +7455,6 @@ do
 				local solid = showing and ease(progress, 0, 0.5, quad, OUT) or 1 - ease(progress, 0.3, 1, quad, inOut)
 				frame.BackgroundTransparency = 1 - solid * (1 - alpha)
 				ghost.Stroke.Transparency = 1 - solid * 0.9
-				ghost.Title.TextTransparency = 1 - solid
 			end
 		end
 
@@ -7874,9 +7868,57 @@ function Window:_LensY(index)
 	return self._listTop + 6 + (index - 1) * (TAB_HEIGHT + TAB_GAP) - self.TabList.CanvasPosition.Y
 end
 
-function Window:_MoveLens(index, instant)
+function Window:_MoveLens(index: number, instant: boolean?)
 	self._lensIndex = index
-	Tween(self._lens, { Position = fromOffset(8, self:_LensY(index)), Size = udim2(1, -16, 0, TAB_HEIGHT) }, instant and 0 or 0.3)
+	self._lensToken = (self._lensToken or 0) + 1
+	local token = self._lensToken
+	local lens = self._lens
+	local full = udim2(1, -16, 0, TAB_HEIGHT)
+	local target = self:_LensY(index)
+	if instant or not UbunLuaU.Animations then
+		Set(lens, { Position = fromOffset(8, target), Size = full })
+		return
+	end
+	local current = lens.Position.Y.Offset
+	local top = min(current, target)
+	local bottom = max(current + lens.Size.Y.Offset, target + TAB_HEIGHT)
+	local _, time = Tween(lens, { Position = fromOffset(8, top), Size = udim2(1, -16, 0, bottom - top) }, 0.14)
+	delay(time * 0.8, function()
+		if token == self._lensToken and not self.Destroyed then
+			Tween(lens, { Position = fromOffset(8, self:_LensY(index)), Size = full }, 0.24)
+		end
+	end)
+end
+
+function Window:_ShowTitle(text: string, direction: number, animate: boolean)
+	self._titleToken = (self._titleToken or 0) + 1
+	local token = self._titleToken
+	local title, old = self.PageTitle, self._titleOut
+	local home = fromScale(0.5, 0.5)
+	if not animate or not UbunLuaU.Animations then
+		old.Visible = false
+		title.Text = text
+		Set(title, { Position = home, TextTransparency = 0 })
+		return
+	end
+	old.Text = title.Text
+	Set(old, { Position = udim2(0.5, 0, 0.5, title.Position.Y.Offset), TextTransparency = title.TextTransparency })
+	old.Visible = true
+	title.Text = text
+	Set(title, { Position = udim2(0.5, 0, 0.5, 14 * direction), TextTransparency = 1 })
+
+	local _, leaving = Tween(old, { Position = udim2(0.5, 0, 0.5, -14 * direction), TextTransparency = 1 }, 0.22)
+	delay(leaving * 0.45, function()
+		if token ~= self._titleToken or self.Destroyed then
+			return
+		end
+		local _, arriving = Tween(title, { Position = home, TextTransparency = 0 }, 0.28)
+		delay(arriving, function()
+			if token == self._titleToken and not self.Destroyed then
+				old.Visible = false
+			end
+		end)
+	end)
 end
 
 function Window:SelectTab(tab)
@@ -7900,11 +7942,7 @@ function Window:SelectTab(tab)
 	self:_MoveLens(tab.Index, previous == nil)
 	self:_ShowPage(tab.Page, direction, previous and previous.Page)
 
-	local title = self.PageTitle
-	title.Text = tab.Title
-	Set(title, { Position = udim2(0.5, 0, 0.5, 8 * direction) })
-	title.TextTransparency = 1
-	Tween(title, { Position = fromScale(0.5, 0.5), TextTransparency = 0 }, 0.3)
+	self:_ShowTitle(tab.Title, direction, previous ~= nil)
 	self:_Filter(self._query)
 	return self
 end
@@ -7980,6 +8018,10 @@ function Window:_Filter(query)
 		return
 	end
 	local searching = q ~= ""
+	if not searching and not tab._filtered then
+		return
+	end
+	tab._filtered = searching
 	local sectionHits = {}
 	for element in self._elements do
 		if element.Tab == tab then
