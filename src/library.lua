@@ -38,16 +38,6 @@ type WindowConfig = {
 
 type ConfigCallback = (success: boolean, message: string?) -> ()
 
-type Ghost = {
-	Frame: Frame,
-	Corner: UICorner,
-	Stroke: UIStroke,
-	Page: Frame,
-	Sidebar: Frame,
-	Content: { Frame },
-	Job: ((dt: number) -> ())?,
-}
-
 local CConsole = (function()
 	local CoreGui = game:GetService("CoreGui")
 	local RunService = game:GetService("RunService")
@@ -67,10 +57,6 @@ local CConsole = (function()
 	local offset2 = UDim2.fromOffset
 	local scale2 = UDim2.fromScale
 
-	if shared.cconsole_destroy then
-		pcall(shared.cconsole_destroy)
-	end
-
 	local MAX_ROWS, MAX_CHARS = 500, 16000
 	local ICONS = "rbxasset://LuaPackages/Packages/_Index/BuilderIcons/BuilderIcons/BuilderIcons.json"
 	local Clipboard = setclipboard or toclipboard or set_clipboard or (Clipboard and Clipboard.set)
@@ -87,7 +73,9 @@ local CConsole = (function()
 	local Rows, Connections = {}, {}
 	local Log, Block, Holder, Search
 	local LogConnections = {}
-	local Other, Full, AtBottom, LastPosition = 0, 0, true, 0
+	local LastPosition, Resized, Dead = 0, false, false
+	local TAG, BASE, TOTAL, FOLLOW = "CConsoleOrder", "CConsoleBase", "CConsoleTotal", "CConsoleFollow"
+	local Serial = os.clock() + math.random() * 1e-6
 	local Dirty, LastLookup = false, 0
 	local Container, RootOpen, Stale = nil, true, false
 	local RootTitle, RootLabel = "Script Logs", nil
@@ -323,7 +311,7 @@ local CConsole = (function()
 		List(Container, 2)
 
 		local Header, Message = Line(Block, 0, RootTitle, Color, Font.fromEnum(Enum.Font.Code), 37, function()
-			AtBottom = false
+			Log:SetAttribute(FOLLOW, false)
 			RootOpen = not RootOpen
 			Container.Visible = RootOpen
 			Arrow.Text = if RootOpen then "chevron-small-down" else "chevron-small-right"
@@ -354,7 +342,7 @@ local CConsole = (function()
 		local Click = Row.OnClick
 		if #Row.Items > 0 then
 			Click = function()
-				AtBottom = false
+				Log:SetAttribute(FOLLOW, false)
 				Row.Open = not Row.Open
 				Arrow.Text = if Row.Open then "chevron-small-down" else "chevron-small-right"
 				for _, Child in Children do
@@ -397,17 +385,47 @@ local CConsole = (function()
 		Nest(Row, Frame)
 	end
 
+	local function Measure()
+		local Above, Total = 0, 0
+		for _, Child in Log:GetChildren() do
+			local Order = Child:GetAttribute(TAG)
+			local Frame = Order and Child:FindFirstChildWhichIsA("Frame")
+			if Frame then
+				local Height = math.ceil(Frame.AbsoluteSize.Y) + 4
+				Total += Height
+				if Order < Serial then
+					Above += Height
+				end
+			end
+		end
+		return Above, Total
+	end
+
+	local function Resize()
+		local Above, Total = Measure()
+		local Base = Log:GetAttribute(BASE) or 0
+		local Full = Base + Total
+		Log:SetAttribute(TOTAL, Full)
+		if Log.CanvasSize.Y.Offset ~= Full then
+			Log.CanvasSize = offset2(0, Full)
+		end
+		return Base + Above, Full
+	end
+
 	local function Layout()
+		Resized = false
 		if not Block or not Log then
 			return
 		end
-		local Window = Log.AbsoluteWindowSize.Y
-		Full = Other + math.ceil(Block.AbsoluteSize.Y) + 4
-		Block.Position = offset2(0, Other)
-		Log.CanvasSize = offset2(0, Full)
-		local Limit = math.max(Full - Window, 0)
-		LastPosition = if AtBottom then Limit else math.clamp(LastPosition, 0, Limit)
+		local Top, Full = Resize()
+		Block.Position = offset2(0, Top)
+		local Limit = math.max(Full - Log.AbsoluteWindowSize.Y, 0)
+		LastPosition = if Log:GetAttribute(FOLLOW) then Limit else math.clamp(LastPosition, 0, Limit)
 		Log.CanvasPosition = Vector2.new(0, LastPosition)
+	end
+
+	local function Invalidate()
+		Resized = true
 	end
 
 	local function Detach()
@@ -419,7 +437,7 @@ local CConsole = (function()
 			Holder:Destroy()
 		end
 		if Log and Log.Parent then
-			Log.CanvasSize = offset2(0, Other)
+			Resize()
 		end
 		Log, Block, Holder, Search, Container = nil, nil, nil, nil, nil
 		for _, Row in Rows do
@@ -429,8 +447,13 @@ local CConsole = (function()
 
 	local function Attach(Master, NewLog)
 		Detach()
-		Log, Other, AtBottom = NewLog, NewLog.CanvasSize.Y.Offset, true
+		Log = NewLog
+		if Log.CanvasSize.Y.Offset ~= Log:GetAttribute(TOTAL) then
+			Log:SetAttribute(BASE, Log.CanvasSize.Y.Offset)
+		end
+		Log:SetAttribute(FOLLOW, true)
 		Holder = newObject("Folder")
+		Holder:SetAttribute(TAG, Serial)
 		Block = newObject("Frame")
 		Block.AutomaticSize = Enum.AutomaticSize.Y
 		Block.BackgroundTransparency = 1
@@ -456,17 +479,17 @@ local CConsole = (function()
 			end))
 		end
 
-		tinsert(LogConnections, Block:GetPropertyChangedSignal("AbsoluteSize"):Connect(Layout))
+		tinsert(LogConnections, Block:GetPropertyChangedSignal("AbsoluteSize"):Connect(Invalidate))
 		tinsert(LogConnections, Log:GetPropertyChangedSignal("CanvasSize"):Connect(function()
-			if Log.CanvasSize.Y.Offset ~= Full then
-				Other = Log.CanvasSize.Y.Offset
-				Layout()
+			if Log.CanvasSize.Y.Offset ~= Log:GetAttribute(TOTAL) then
+				Log:SetAttribute(BASE, Log.CanvasSize.Y.Offset)
 			end
+			Invalidate()
 		end))
 		tinsert(LogConnections, Log:GetPropertyChangedSignal("CanvasPosition"):Connect(function()
-			if Log.CanvasSize.Y.Offset == Full then
+			if Log.CanvasSize.Y.Offset == Log:GetAttribute(TOTAL) then
 				LastPosition = Log.CanvasPosition.Y
-				AtBottom = LastPosition >= Log.AbsoluteCanvasSize.Y - Log.AbsoluteWindowSize.Y - 20
+				Log:SetAttribute(FOLLOW, LastPosition >= Log.AbsoluteCanvasSize.Y - Log.AbsoluteWindowSize.Y - 20)
 			end
 		end))
 		Dirty = true
@@ -494,6 +517,11 @@ local CConsole = (function()
 		Dirty = true
 
 		tinsert(Connections, RunService.Heartbeat:Connect(function()
+			if shared.cconsole_destroy then
+				pcall(shared.cconsole_destroy)
+				shared.cconsole_destroy = nil
+				Invalidate()
+			end
 			if not (Block and Block:IsDescendantOf(CoreGui)) then
 				if osclock() - LastLookup < 0.25 then
 					return
@@ -508,6 +536,9 @@ local CConsole = (function()
 			end
 			if Stale then
 				Relink()
+			end
+			if Resized then
+				Layout()
 			end
 			if not Dirty then
 				return
@@ -527,14 +558,6 @@ local CConsole = (function()
 			end
 			Dirty = false
 		end))
-	end
-
-	shared.cconsole_destroy = function()
-		for _, Connection in Connections do
-			Connection:Disconnect()
-		end
-		Detach()
-		tclear(Rows)
 	end
 
 	local Count = 0
@@ -557,6 +580,9 @@ local CConsole = (function()
 	end
 
 	local function Custom(IsSimple, Title, Description, Family, Weight, Dropdown, HasCopy, Color, Icon, CopyText, CopyLabel, Open, OnClick, Output)
+		if Dead then
+			return
+		end
 		Title = Clean(if Title == nil then "" else Title)
 		Color = if typeof(Color) == "Color3" then Color else Color3.new(1, 1, 1)
 		Icon = if typeof(Icon) == "string" then Icon else ""
@@ -636,6 +662,19 @@ local CConsole = (function()
 
 	local Library = {}
 
+	function Library.destroy()
+		if Dead then
+			return
+		end
+		Dead = true
+		for _, Connection in Connections do
+			Connection:Disconnect()
+		end
+		tclear(Connections)
+		Detach()
+		tclear(Rows)
+	end
+
 	function Library.setTitle(Title)
 		RootTitle = "Script Logs"
 		if Title ~= nil and tostring(Title) ~= "" then
@@ -667,6 +706,9 @@ local CConsole = (function()
 	Library.sscucess = Library.ssuccess
 
 	function Library.open()
+		if Dead then
+			return
+		end
 		tspawn(function()
 			for _ = 1, 20 do
 				if pcall(StarterGui.SetCore, StarterGui, "DevConsoleVisible", true) then
@@ -684,6 +726,9 @@ local CConsole = (function()
 	end
 
 	function Library.reportError(Problem, Trace)
+		if Dead then
+			return
+		end
 		local Message = Clean(Problem)
 		if Reported[Message] then
 			return
@@ -1036,6 +1081,16 @@ do
 			end
 			if Typed[className] then
 				instance.Text = ""
+			end
+			if className == "TextBox" then
+				instance.ClipsDescendants = true
+				instance.TextTruncate = Enum.TextTruncate.AtEnd
+				instance.Focused:Connect(function()
+					instance.TextTruncate = Enum.TextTruncate.None
+				end)
+				instance.FocusLost:Connect(function()
+					instance.TextTruncate = Enum.TextTruncate.AtEnd
+				end)
 			end
 		end
 		for key, value in props do
@@ -2052,6 +2107,57 @@ local function Field(instance, isActive, focusBox)
 	return stroke
 end
 
+local function FitLabels(element, control, gap: number?)
+	local function fit()
+		local width = control.AbsoluteSize.X / max(element.Window:GetScale(), 0.01)
+		if width > 0 then
+			element.Labels.Size = udim2(1, -floor(width + (gap or 12) + 0.5), 0, 0)
+		end
+	end
+	control:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
+	fit()
+end
+
+local function Roll(state, label, ghost, text: string, home: UDim2, shift: number, animate: boolean)
+	state.Token = (state.Token or 0) + 1
+	local token = state.Token
+	local now = clock()
+	local rapid = now - (state.At or 0) < 0.3
+	state.At = now
+	if not animate or not UbunLuaU.Animations then
+		ghost.Visible = false
+		label.Text = text
+		Set(label, { Position = home, TextTransparency = 0 })
+		return
+	end
+	local offset = fromOffset(0, shift)
+	ghost.Text = label.Text
+	Set(ghost, {
+		Position = udim2(home.X.Scale, home.X.Offset, home.Y.Scale, label.Position.Y.Offset),
+		TextTransparency = label.TextTransparency,
+	})
+	ghost.Visible = true
+	label.Text = text
+	Set(label, { Position = home + offset, TextTransparency = 1 })
+	local _, leaving = Tween(ghost, { Position = home - offset, TextTransparency = 1 }, 0.22)
+	local function arrive()
+		if token ~= state.Token then
+			return
+		end
+		local _, arriving = Tween(label, { Position = home, TextTransparency = 0 }, 0.28)
+		delay(arriving, function()
+			if token == state.Token then
+				ghost.Visible = false
+			end
+		end)
+	end
+	if rapid then
+		arrive()
+	else
+		delay(leaving * 0.45, arrive)
+	end
+end
+
 local ActiveDrag
 local Keybinds = {}
 local KeyListener, KeyListenerOwner
@@ -2148,9 +2254,181 @@ local Gui
 local Notices = { Count = 0 }
 
 local NotifyTop, PlaceNotifications, ExternalScale, SyncNotifyScale, EnsureGui
+
+local Peers = {}
 do
 	local TOP_ORDER = 2147483647
+	local env = type(getgenv) == "function" and getgenv() or shared
+	local hub = env.UbunLuaUHub
+	if type(hub) ~= "table" then
+		hub = { Slots = {} }
+		env.UbunLuaUHub = hub
+	end
 
+	local function contains(object, point: Vector2): boolean
+		if not object or not object.Visible then
+			return false
+		end
+		local p, s = object.AbsolutePosition, object.AbsoluteSize
+		return point.X >= p.X and point.X <= p.X + s.X and point.Y >= p.Y and point.Y <= p.Y + s.Y
+	end
+
+	local function each(callback)
+		for _, peer in hub.Slots do
+			pcall(callback, peer)
+		end
+	end
+
+	function Peers.Slot(): number
+		return Peers.Self and Peers.Self.Slot or 1
+	end
+
+	function Peers.Order(): number
+		local me = Peers.Self
+		return (not me or me.Front) and TOP_ORDER or TOP_ORDER - 1
+	end
+
+	function Peers.Focus()
+		each(function(peer)
+			peer.SetFront(peer == Peers.Self)
+		end)
+	end
+
+	function Peers.Relayout(after: number)
+		each(function(peer)
+			if peer.Slot > after then
+				peer.Relayout()
+			end
+		end)
+	end
+
+	function Peers.Owns(point: Vector2): boolean
+		local me = Peers.Self
+		if not me or me.Front then
+			return true
+		end
+		for _, peer in hub.Slots do
+			if peer.Front then
+				local ok, inside = pcall(peer.Contains, point)
+				if ok and inside then
+					return false
+				end
+			end
+		end
+		return true
+	end
+
+	function Peers.Press(point: Vector2)
+		local me = Peers.Self
+		if me and not me.Front and me.Contains(point) and Peers.Owns(point) then
+			Peers.Focus()
+		end
+	end
+
+	function Peers.Below(top: boolean, offset: number): number
+		local mine = Peers.Slot()
+		local result = top and offset or 0
+		each(function(peer)
+			if peer.Slot < mine and peer.AtTop == top then
+				if top then
+					result = max(result, peer.Bottom)
+				elseif peer.Height > 0 then
+					result += peer.Height + 8
+				end
+			end
+		end)
+		return result
+	end
+
+	function Peers.Report(top: boolean, height: number, bottom: number)
+		local me = Peers.Self
+		if me and (me.AtTop ~= top or me.Height ~= height or me.Bottom ~= bottom) then
+			me.AtTop, me.Height, me.Bottom = top, height, bottom
+			Peers.Relayout(me.Slot)
+		end
+	end
+
+	function Peers.Join()
+		if Peers.Self then
+			return
+		end
+		local slot = 1
+		while hub.Slots[slot] do
+			slot += 1
+		end
+		local me = { Slot = slot, Front = true, AtTop = true, Height = 0, Bottom = 0 }
+		function me.SetFront(front: boolean)
+			me.Front = front
+			if Gui then
+				Gui.DisplayOrder = Peers.Order()
+			end
+		end
+		function me.Relayout()
+			defer(function()
+				if Peers.Self == me then
+					PlaceNotifications()
+				end
+			end)
+		end
+		function me.Contains(point: Vector2): boolean
+			for _, window in ipairs(UbunLuaU.Windows) do
+				if (window.Visible and contains(window.Main, point)) or contains(window.ToggleButton, point) then
+					return true
+				end
+			end
+			return false
+		end
+		hub.Slots[slot] = me
+		Peers.Self = me
+		Peers.Focus()
+	end
+
+	function Peers.TakeCursor(): boolean
+		local me = Peers.Self
+		if not me or (hub.Cursor and hub.Cursor ~= me and not me.Front) then
+			return false
+		end
+		hub.Cursor = me
+		if hub.Icon == nil then
+			hub.Icon = UserInputService.MouseIconEnabled
+		end
+		UserInputService.MouseIconEnabled = false
+		return true
+	end
+
+	function Peers.DropCursor()
+		if Peers.Self and hub.Cursor == Peers.Self then
+			hub.Cursor = nil
+			if hub.Icon ~= nil then
+				UserInputService.MouseIconEnabled = hub.Icon
+				hub.Icon = nil
+			end
+		end
+	end
+
+	function Peers.Leave()
+		local me = Peers.Self
+		if not me then
+			return
+		end
+		Peers.DropCursor()
+		hub.Slots[me.Slot] = nil
+		Peers.Self = nil
+		if me.Front then
+			local last
+			for _, peer in hub.Slots do
+				if not last or peer.Slot > last.Slot then
+					last = peer
+				end
+			end
+			if last then
+				pcall(last.SetFront, true)
+			end
+		end
+		Peers.Relayout(0)
+	end
+end
+do
 	local Targets: { { Name: string, Get: () -> Instance } } = {
 		{ Name = "CoreGui", Get = function()
 			return Service("CoreGui")
@@ -2188,15 +2466,18 @@ do
 	end
 
 	local function KeepOnTop(gui: ScreenGui)
-		local function enforce(property: string, value: any)
+		local function enforce(property: string, wanted: () -> any)
 			Connect(gui:GetPropertyChangedSignal(property), function()
+				local value = wanted()
 				if Gui == gui and (gui :: any)[property] ~= value then
 					(gui :: any)[property] = value
 				end
 			end)
 		end
-		enforce("DisplayOrder", TOP_ORDER)
-		enforce("Enabled", true)
+		enforce("DisplayOrder", Peers.Order)
+		enforce("Enabled", function()
+			return true
+		end)
 		Connect(gui.AncestryChanged, function()
 			defer(function()
 				if not UbunLuaU.Unloaded and Gui == gui and (gui.Parent ~= Hide.Leaf or not Hide.Root.Parent) then
@@ -2213,7 +2494,7 @@ do
 	local function NotifyOffset()
 		for _, window in ipairs(UbunLuaU.Windows) do
 			local pill = window.ToggleButton
-			if window._pillShown and pill and pill.Position.Y.Scale == 0 and pill.Position.Y.Offset < 80 then
+			if window._pillShown and pill and pill.Position.Y.Scale == 0 and pill.Position.Y.Offset < 240 then
 				return pill.Position.Y.Offset + pill.Size.Y.Offset * window.BaseScale + 8
 			end
 		end
@@ -2225,11 +2506,19 @@ do
 			return
 		end
 		local top = NotifyTop()
+		local height = Notices.List.AbsoluteContentSize.Y
+		local offset = NotifyOffset()
+		local below = Peers.Below(top, offset)
+		local target = top and udim2(0.5, 0, 0, below) or udim2(1, -16, 1, -16 - below)
 		Set(Notices.Holder, { AnchorPoint = top and vector2(0.5, 0) or vector2(1, 1) })
-		Tween(Notices.Holder, { Position = top and udim2(0.5, 0, 0, NotifyOffset()) or udim2(1, -16, 1, -16) }, 0.3)
+		if Notices.Target ~= target then
+			Notices.Target = target
+			Tween(Notices.Holder, { Position = target }, 0.3)
+		end
 		Notices.List.VerticalAlignment = top and Enum.VerticalAlignment.Top or Enum.VerticalAlignment.Bottom
 		Notices.List.HorizontalAlignment = top and Enum.HorizontalAlignment.Center
 			or Enum.HorizontalAlignment[Mirrored[Notices.List] and "Left" or "Right"]
+		Peers.Report(top, height, height > 0 and below + height + 8 or (top and offset or 0))
 	end
 
 	function ExternalScale()
@@ -2256,11 +2545,12 @@ do
 		if Gui and Gui.Parent then
 			return Gui
 		end
+		Peers.Join()
 		Gui = Create("ScreenGui", {
 			ResetOnSpawn = false,
 			IgnoreGuiInset = true,
 			ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
-			DisplayOrder = TOP_ORDER,
+			DisplayOrder = Peers.Order(),
 		})
 		for property, value in {
 			ScreenInsets = Enum.ScreenInsets.None,
@@ -2292,6 +2582,13 @@ do
 		})
 		Notices.Scale = Create("UIScale", { Parent = Notices.Holder })
 		Notices.List = List(Notices.Holder, 8)
+		Notices.Target = nil
+		Connect(Notices.List:GetPropertyChangedSignal("AbsoluteContentSize"), PlaceNotifications)
+		Connect(UserInputService.InputBegan, function(input)
+			if input.UserInputType == INPUT.MouseButton1 or input.UserInputType == INPUT.Touch then
+				Peers.Press(vector2(input.Position.X, input.Position.Y))
+			end
+		end)
 		PlaceNotifications()
 		SyncNotifyScale()
 
@@ -2348,11 +2645,16 @@ local function ShowTooltip(text, position)
 	local scale = ExternalScale()
 	Tooltip.Scale.Scale = scale
 	local origin, view = Gui.AbsolutePosition, Gui.AbsoluteSize
-	Tooltip.Group.Position = fromOffset(
-		clamp(position.X - origin.X + 14, 4, max(view.X - 250 * scale, 4)),
-		clamp(position.Y - origin.Y + 16, 4, max(view.Y - 40 * scale, 4))
-	)
+	local function place()
+		local size = Tooltip.Group.AbsoluteSize
+		Tooltip.Group.Position = fromOffset(
+			clamp(position.X - origin.X + 14, 4, max(view.X - size.X - 4, 4)),
+			clamp(position.Y - origin.Y + 16, 4, max(view.Y - size.Y - 4, 4))
+		)
+	end
 	Tooltip.Group.Visible = true
+	place()
+	defer(place)
 	Tooltip.Group.GroupTransparency = 1
 	Tween(Tooltip.Group, { GroupTransparency = 0 }, 0.15)
 	return Tooltip.Token
@@ -2466,12 +2768,13 @@ function UbunLuaU:Notify(config: (NotifyConfig | string)?)
 		local actions = Create("Frame", {
 			Name = "Actions",
 			BackgroundTransparency = 1,
-			Size = udim2(1, 24, 0, 30),
+			Size = udim2(1, 24, 0, 0),
+			AutomaticSize = AUTO.Y,
 			LayoutOrder = 4,
 			Parent = stack,
 		})
 		Padding(actions, 4, 0, 0, 0)
-		List(actions, 6, Enum.FillDirection.Horizontal)
+		List(actions, 6, Enum.FillDirection.Horizontal).Wraps = true
 		for index, action in ipairs(config.Buttons) do
 			local primary = action.Style == "Primary" or (action.Style == nil and index == 1)
 			local hovered = false
@@ -2895,7 +3198,7 @@ local function Card(container, opts: ElementOptions, kind: string, clickable: bo
 
 	element.Frame, element.Stack, element.Header, element.Labels = frame, stack, header, labels
 	if boxed then
-		container:_UpdateSeparators()
+		container:_QueueSeparators()
 	end
 	return element
 end
@@ -3021,6 +3324,7 @@ function Element:Lock(reason)
 			Parent = self.Frame,
 		})
 		Bind(self._lock, { BackgroundColor3 = "Background" })
+		Corner(self._lock, (self.Boxed or self.Container.Owner) and 8 or 12)
 		self._lockLabel = Text(self._lock, "", 12, "Medium", "SubText", {
 			AnchorPoint = vector2(1, 0.5),
 			Position = udim2(1, -14, 0.5, 0),
@@ -3421,7 +3725,7 @@ function Container:AddToggle(a, b)
 	element.Value = opts.Default == true or opts.Value == true
 	element.Kind = opts.Style == "Checkbox" and "Checkbox" or "Switch"
 	element.Style = nil
-	element.Labels.Size = udim2(1, -60, 0, 0)
+	element.Labels.Size = udim2(1, element.Kind == "Checkbox" and -32 or -56, 0, 0)
 	local header = element.Header
 
 	if element.Kind == "Checkbox" then
@@ -3570,7 +3874,7 @@ function Toggle:AddSubOptions()
 		Parent = self.Stack,
 	})
 	local inner = Create("Frame", { Name = "Inner", BackgroundTransparency = 1, Size = udim2(1, 0, 0, 0), AutomaticSize = AUTO.Y, Parent = body })
-	Padding(inner, 0, 12, 12, 12)
+	Padding(inner, 1, 12, 12, 12)
 	local list = Create("Frame", { Name = "List", BackgroundTransparency = 1, Size = udim2(1, 0, 0, 0), AutomaticSize = AUTO.Y, Parent = inner })
 	List(list, 8)
 	self.SubOptions = setmetatable({
@@ -3650,7 +3954,6 @@ function Container:AddSlider(a, b)
 	element.Suffix = opts.Suffix or ""
 	element.Finished = opts.Finished == true
 	element.Value = element:_Clean(opts.Default or opts.Value or element.Min)
-	element.Labels.Size = udim2(1, -108, 0, 0)
 
 	local box = Create("TextBox", {
 		Name = "Value",
@@ -3670,6 +3973,8 @@ function Container:AddSlider(a, b)
 	Field(box)
 	Padding(box, 0, 7, 0, 7)
 	Bind(box, { TextColor3 = "Text", PlaceholderColor3 = "Placeholder" })
+	element.Labels.Size = udim2(1, -108, 0, 0)
+	FitLabels(element, box)
 
 	local rail = Create("Frame", {
 		Name = "Rail",
@@ -3918,6 +4223,7 @@ do
 			Parent = element.Header,
 		})
 		Create("UISizeConstraint", { MaxSize = vector2(opts.Width or 200, 30), Parent = display })
+		FitLabels(element, display)
 		element._dText = Text(display, "", 13, "Regular", "SubText", {
 			Size = udim2(1, -22, 1, 0),
 			TextXAlignment = XALIGN.Right,
@@ -4178,7 +4484,9 @@ do
 				Stroke(dot, "ElementBorder")
 				inset = 31
 			end
-			local label = Text(button, self:_Label(value), 13, "Regular", "Text", {
+			local name = self:_Label(value)
+			row.Key = lower(tostring(value)) .. "\0" .. lower(name)
+			local label = Text(button, name, 13, "Regular", "Text", {
 				Position = fromOffset(inset, 0),
 				Size = udim2(1, -(inset + 30), 1, 0),
 				TextTruncate = Enum.TextTruncate.AtEnd,
@@ -4238,9 +4546,7 @@ do
 		query = lower(query or "")
 		local count = 0
 		for _, row in ipairs(self.Rows) do
-			local visible = query == ""
-				or string.find(lower(tostring(row.Value)), query, 1, true) ~= nil
-				or string.find(lower(self:_Label(row.Value)), query, 1, true) ~= nil
+			local visible = query == "" or string.find(row.Key, query, 1, true) ~= nil
 			row.Button.Visible = visible
 			if visible then
 				count += 1
@@ -4457,6 +4763,7 @@ function Container:AddInput(a, b)
 	})
 	Create("UISizeConstraint", { MaxSize = vector2(opts.Width or 200, 30), Parent = frame })
 	Corner(frame, 6)
+	FitLabels(element, frame)
 	local stroke = Field(frame, function()
 		return element.Focused
 	end)
@@ -4476,12 +4783,14 @@ function Container:AddInput(a, b)
 	})
 	Bind(box, { TextColor3 = "Text", PlaceholderColor3 = "Placeholder" })
 	if element.MaxLength then
-		box.Size = udim2(1, (opts.Clearable == false and -20 or -38) - 34, 1, 0)
+		local right = opts.Clearable == false and 8 or 30
+		local room = (#tostring(element.MaxLength) * 2 + 1) * 7
+		box.Size = udim2(1, -(10 + right + room + 6), 1, 0)
 		element._counter = Text(frame, (utf8.len(element.Value) or #element.Value) .. "/" .. element.MaxLength, 11, "Regular", "Placeholder", {
 			Name = "Counter",
 			AnchorPoint = vector2(1, 0.5),
-			Position = udim2(1, opts.Clearable == false and -8 or -30, 0.5, 0),
-			Size = fromOffset(34, 20),
+			Position = udim2(1, -right, 0.5, 0),
+			Size = fromOffset(room, 20),
 			TextXAlignment = XALIGN.Right,
 			ZIndex = 2,
 		})
@@ -4619,7 +4928,6 @@ do
 		element.Listening = false
 		element.ChangedCallback = opts.ChangedCallback
 		element._clicked = {}
-		element.Labels.Size = udim2(1, -170, 0, 0)
 		element.Tooltip = element.Tooltip or "Right-click or long-press the key to switch between Toggle, Hold and Always."
 
 		local pill = Create("TextButton", {
@@ -4653,10 +4961,17 @@ do
 			AutomaticSize = AUTO.X,
 			TextXAlignment = XALIGN.Right,
 		})
-		pill:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+		element.Labels.Size = udim2(1, -170, 0, 0)
+		local function place()
 			local scale = max(element.Window:GetScale(), 0.01)
-			Set(element._mode, { Position = udim2(1, -(pill.AbsoluteSize.X / scale + 8), 0.5, 0) })
-		end)
+			local width = pill.AbsoluteSize.X / scale
+			if width > 0 then
+				Set(element._mode, { Position = udim2(1, -(width + 8), 0.5, 0) })
+				element.Labels.Size = udim2(1, -floor(width + element._mode.AbsoluteSize.X / scale + 20.5), 0, 0)
+			end
+		end
+		pill:GetPropertyChangedSignal("AbsoluteSize"):Connect(place)
+		element._mode:GetPropertyChangedSignal("AbsoluteSize"):Connect(place)
 
 		local held, skipClick = 0, false
 		local function modeInput(input)
@@ -4873,7 +5188,9 @@ do
 				any = true
 				picker.Hue = (picker.Hue + dt * picker.RainbowSpeed) % 1
 				picker.Value = HSV(picker.Hue, picker.Sat, picker.Vib)
-				picker:_Render()
+				if IsShown(picker.Frame) then
+					picker:_Render()
+				end
 				if emit then
 					picker:_Emit(picker.Value, picker.Transparency)
 				end
@@ -4891,7 +5208,6 @@ do
 		element.Transparency = opts.Transparency
 		element.Hue, element.Sat, element.Vib = element.Value:ToHSV()
 		element.Opened = false
-		element.Labels.Size = udim2(1, -56, 0, 0)
 
 		local swatch = Create("TextButton", {
 			Name = "Swatch",
@@ -4927,7 +5243,7 @@ do
 		})
 		local inner = Create("Frame", { Name = "Inner", BackgroundTransparency = 1, Size = fromScale(1, 1), Parent = body })
 		MirrorSkip[inner] = "children"
-		Padding(inner, 2, 14, 12, 14)
+		Padding(inner, 9, 14, 12, 14)
 
 		local svHeight = 120
 		local sv = Create("TextButton", { Name = "Saturation", Size = udim2(1, -30, 0, svHeight), Parent = inner })
@@ -5062,7 +5378,7 @@ do
 			buttons[name .. "Button"] = button
 		end
 
-		element._height = 2 + y + 4
+		element._height = y + 13
 		element._body = body
 		element._ui = {
 			Swatch = swatch, SV = sv, SVCursor = svCursor, HueCursor = hueCursor, Alpha = alpha, AlphaCursor = alphaCursor,
@@ -5085,6 +5401,7 @@ do
 			TextXAlignment = XALIGN.Right,
 		})
 		element.Labels.Size = udim2(1, -120, 0, 0)
+		FitLabels(element, element._hexLabel, 58)
 		Pickers[element] = true
 
 		local function dragOn(target, apply)
@@ -5243,6 +5560,7 @@ do
 			self.Sat, self.Vib = max(self.Sat, 0.7), max(self.Vib, 0.7)
 			Pulse.Add(RainbowTick)
 		end
+		self:_Render()
 		local buttons = self._ui.Buttons
 		Refresh(buttons.RainbowButton, 0.2)
 		Refresh(buttons.Rainbow, 0.2)
@@ -5362,7 +5680,8 @@ function Segmented:_Build()
 			end
 			return Theme.SubText
 		end, {
-			Size = fromScale(1, 1),
+			Position = fromOffset(4, 0),
+			Size = udim2(1, -8, 1, 0),
 			TextXAlignment = XALIGN.Center,
 			TextTruncate = Enum.TextTruncate.AtEnd,
 			ZIndex = 3,
@@ -5447,6 +5766,7 @@ function Container:AddProgress(a, b)
 		AutomaticSize = AUTO.X,
 		TextXAlignment = XALIGN.Right,
 	})
+	FitLabels(element, element._label)
 	local rail = Create("Frame", {
 		Name = "Rail",
 		BackgroundTransparency = 1,
@@ -5532,8 +5852,6 @@ function Container:AddStepper(a, b)
 	element.Decimals = opts.Rounding or Decimals(element.Step)
 	element.Suffix = opts.Suffix or ""
 	element.Value = element:_Clean(opts.Default or opts.Value or element.Min)
-	element.Labels.Size = udim2(1, -128, 0, 0)
-
 	local capsule = Create("Frame", {
 		Name = "Stepper",
 		AnchorPoint = vector2(1, 0.5),
@@ -5551,6 +5869,31 @@ function Container:AddStepper(a, b)
 		TextXAlignment = XALIGN.Center,
 		TextTruncate = Enum.TextTruncate.AtEnd,
 	})
+	element._valueOut = Text(capsule, "", 13, "Bold", "Text", {
+		Name = "ValueOut",
+		Position = fromOffset(32, 0),
+		Size = udim2(1, -64, 1, 0),
+		TextXAlignment = XALIGN.Center,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		Visible = false,
+	})
+	element._roll = {}
+
+	local low = format("%." .. element.Decimals .. "f", element.Min) .. element.Suffix
+	local high = format("%." .. element.Decimals .. "f", element.Max) .. element.Suffix
+	local sizer = Text(capsule, #low > #high and low or high, 13, "Bold", "Text", {
+		Name = "Sizer",
+		Size = fromOffset(0, 16),
+		AutomaticSize = AUTO.X,
+		TextTransparency = 1,
+	})
+	local function widen()
+		local width = sizer.AbsoluteSize.X / max(element.Window:GetScale(), 0.01)
+		capsule.Size = fromOffset(clamp(floor(width + 72.5), 116, 180), 30)
+	end
+	sizer:GetPropertyChangedSignal("AbsoluteSize"):Connect(widen)
+	widen()
+	FitLabels(element, capsule)
 
 	local function stepButton(kind, direction)
 		local held = { Down = false, Id = 0 }
@@ -5612,15 +5955,15 @@ function Stepper:_Clean(value)
 end
 
 function Stepper:_Render(instant, direction)
-	local label = self._valueLabel
-	label.Text = format("%." .. self.Decimals .. "f", self.Value) .. self.Suffix
-	if not instant and direction then
-		Set(label, { Position = fromOffset(32, direction > 0 and 9 or -9) })
-		label.TextTransparency = 0.6
-		Tween(label, { Position = fromOffset(32, 0), TextTransparency = 0 }, 0.28)
+	local text = format("%." .. self.Decimals .. "f", self.Value) .. self.Suffix
+	local animate = not instant and direction ~= nil
+	Roll(self._roll, self._valueLabel, self._valueOut, text, fromOffset(32, 0), 14 * (direction or 1), animate)
+	local low, high = self.Value <= self.Min, self.Value >= self.Max
+	if instant or low ~= self._atMin or high ~= self._atMax then
+		self._atMin, self._atMax = low, high
+		RefreshTree(self._minus, instant and 0 or 0.15)
+		RefreshTree(self._plus, instant and 0 or 0.15)
 	end
-	RefreshTree(self._minus, instant and 0 or 0.15)
-	RefreshTree(self._plus, instant and 0 or 0.15)
 end
 
 function Stepper:Increment(direction)
@@ -6428,6 +6771,17 @@ function Section:_UpdateSeparators()
 	end
 end
 
+function Section:_QueueSeparators()
+	if self._queued then
+		return
+	end
+	self._queued = true
+	defer(function()
+		self._queued = false
+		self:_UpdateSeparators()
+	end)
+end
+
 function Section:SetOpened(state)
 	state = state and true or false
 	if state == self.Opened then
@@ -6659,10 +7013,11 @@ do
 		local tabWidth = window.TabWidth
 		CConsole.setTitle(config.Title)
 
+		local cascade = ((Peers.Slot() - 1) % 6) * 32
 		local holder = Create("Frame", {
 			Name = "UbunLuaUWindow",
 			AnchorPoint = vector2(0.5, 0.5),
-			Position = config.Position or fromScale(0.5, 0.5),
+			Position = config.Position or udim2(0.5, cascade, 0.5, cascade),
 			Size = fromOffset(size.X, size.Y),
 			BackgroundTransparency = 1,
 			Visible = false,
@@ -6670,6 +7025,23 @@ do
 		})
 		local scale = Create("UIScale", { Parent = holder })
 		local body = Create("Frame", { Name = "Body", BackgroundTransparency = 1, Size = fromScale(1, 1), Parent = holder })
+		local fade = Create("CanvasGroup", {
+			Name = "Fade",
+			BackgroundTransparency = 1,
+			AnchorPoint = vector2(0.5, 0.5),
+			Position = fromScale(0.5, 0.5),
+			Size = udim2(1, 48, 1, 48),
+			Visible = false,
+			Parent = holder,
+		})
+		local slot = Create("Frame", {
+			Name = "Slot",
+			BackgroundTransparency = 1,
+			Position = fromOffset(24, 24),
+			Size = udim2(1, -48, 1, -48),
+			Parent = fade,
+		})
+		window._fade, window._slot, window._progress = fade, slot, 0
 		local shadow = Create("ImageLabel", {
 			Name = "Shadow",
 			AnchorPoint = vector2(0.5, 0.5),
@@ -7040,7 +7412,7 @@ do
 
 		local lastTap = 0
 		topbar.InputBegan:Connect(function(input)
-			if not IsPointer(input) then
+			if not IsPointer(input) or not Peers.Owns(vector2(input.Position.X, input.Position.Y)) then
 				return
 			end
 			local point = input.Position
@@ -7105,6 +7477,9 @@ do
 		for _, handle in ipairs(handles) do
 			handle.Object.InputBegan:Connect(function(input)
 				if not window.Resizable or window.Maximized or not IsPointer(input) then
+					return
+				end
+				if not Peers.Owns(vector2(input.Position.X, input.Position.Y)) then
 					return
 				end
 				local sx, sy = handle.X, handle.Y
@@ -7230,7 +7605,7 @@ function Window:_CreateToggleButton(config)
 		Name = "UbunLuaUToggle",
 		BackgroundTransparency = 1,
 		AnchorPoint = vector2(0.5, 0),
-		Position = config.ToggleButtonPosition or udim2(0.5, 0, 0, 10),
+		Position = config.ToggleButtonPosition or udim2(0.5, 0, 0, 10 + (Peers.Slot() - 1) * (height + 8)),
 		Size = fromOffset(0, height),
 		AutomaticSize = AUTO.X,
 		ZIndex = 90,
@@ -7317,7 +7692,7 @@ function Window:_WantsToggleButton()
 	return self.ToggleButtonMode == "Always" or not self.Visible
 end
 
-function Window:_UpdateToggleButton(after)
+function Window:_UpdateToggleButton()
 	local holder = self.ToggleButton
 	if not holder then
 		return
@@ -7330,45 +7705,22 @@ function Window:_UpdateToggleButton(after)
 	PlaceNotifications()
 	self._toggleToken = (self._toggleToken or 0) + 1
 	local token = self._toggleToken
-	local function apply()
-		if token ~= self._toggleToken then
-			return
-		end
-		if wanted then
-			holder.Visible = true
-			if UbunLuaU.Animations then
-				local seconds = 0.4 / max(UbunLuaU.AnimationSpeed, 0.05)
-				TweenService:Create(self._togglePop, newTweenInfo(seconds, Enum.EasingStyle.Back, OUT), { Scale = 1 }):Play()
-			else
-				self._togglePop.Scale = 1
-			end
+	if wanted then
+		holder.Visible = true
+		if UbunLuaU.Animations then
+			local seconds = 0.4 / max(UbunLuaU.AnimationSpeed, 0.05)
+			TweenService:Create(self._togglePop, newTweenInfo(seconds, Enum.EasingStyle.Back, OUT), { Scale = 1 }):Play()
 		else
-			local _, time = Tween(self._togglePop, { Scale = 0 }, 0.2)
-			delay(time, function()
-				if token == self._toggleToken then
-					holder.Visible = false
-				end
-			end)
+			self._togglePop.Scale = 1
 		end
-	end
-	if after and after > 0 then
-		delay(after, apply)
 	else
-		apply()
+		local _, time = Tween(self._togglePop, { Scale = 0 }, 0.2)
+		delay(time, function()
+			if token == self._toggleToken then
+				holder.Visible = false
+			end
+		end)
 	end
-end
-
-function Window:_ButtonCenter()
-	local holder = self.ToggleButton
-	if not holder or self.ToggleButtonMode == "Never" or self._toggleHidden then
-		return nil
-	end
-	local view = self.Gui.AbsoluteSize
-	local position, anchor, size = holder.Position, holder.AnchorPoint, holder.AbsoluteSize
-	return vector2(
-		position.X.Scale * view.X + position.X.Offset + (0.5 - anchor.X) * size.X,
-		position.Y.Scale * view.Y + position.Y.Offset + (0.5 - anchor.Y) * size.Y
-	)
 end
 
 function Window:GetScale()
@@ -7402,7 +7754,7 @@ function Window:_UpdateScale()
 		self.Size = self:_MaximizedSize()
 		self.Holder.Size = fromOffset(self.Size.X, self.Size.Y)
 	end
-	if self.Visible then
+	if self.Visible and not self._fadeJob then
 		Tween(self.UIScale, { Scale = self.BaseScale }, 0.3)
 	end
 end
@@ -7415,219 +7767,58 @@ function Window:SetScale(value: number)
 end
 
 do
-	local Morph = {}
+	local SHRUNK = 0.7
 
-	function Morph.Tween(object: Instance, seconds: number, style: Enum.EasingStyle, direction: Enum.EasingDirection, props: { [string]: any })
-		TweenService:Create(object, newTweenInfo(seconds, style, direction), props):Play()
-	end
-
-	function Morph.Cancel(window)
-		local ghost: Ghost? = window._morph
-		window._morph = nil
-		if ghost then
-			if ghost.Job then
-				Pulse.Remove(ghost.Job)
-			end
-			ghost.Frame:Destroy()
+	local function Stop(window)
+		if window._fadeJob then
+			Pulse.Remove(window._fadeJob)
+			window._fadeJob = nil
 		end
 	end
 
-	function Morph.Pill(window): (Vector2?, Vector2?)
-		local center = window:_ButtonCenter()
-		if not center then
-			return nil, nil
+	local function Settle(window)
+		Stop(window)
+		if window.Body.Parent ~= window.Holder then
+			window.Body.Parent = window.Holder
 		end
-		local size = window.ToggleButton.AbsoluteSize
-		if size.X < 1 or size.Y < 1 then
-			size = vector2(110, IsMobile and 36 or 32) * window.BaseScale
-			center += vector2(0, size.Y / 2)
+		window._fade.Visible = false
+		window._progress = window.Visible and 1 or 0
+		window.Holder.Visible = window.Visible
+		window.UIScale.Scale = window.BaseScale
+	end
+
+	local function Apply(window)
+		local eased = TweenService:GetValue(window._progress, Enum.EasingStyle.Quad, OUT)
+		window._fade.GroupTransparency = 1 - eased
+		window.UIScale.Scale = window.BaseScale * (SHRUNK + (1 - SHRUNK) * eased)
+	end
+
+	local function Fade(window)
+		Stop(window)
+		local goal = window.Visible and 1 or 0
+		if not UbunLuaU.Animations or window._progress == goal then
+			Settle(window)
+			return
 		end
-		return center, size
-	end
-
-	function Morph.Block(parent: Instance, color: Color3, position: UDim2, size: UDim2, radius: number): Frame
-		local block = Create("Frame", {
-			Name = "Block",
-			Position = position,
-			Size = size,
-			BackgroundColor3 = color,
-			ZIndex = 81,
-			Parent = parent,
-		})
-		Create("UICorner", { CornerRadius = udim(0, radius), Parent = block })
-		return block
-	end
-
-	function Morph.Build(window, center: Vector2, size: Vector2, radius: UDim): Ghost
-		local frame = Create("Frame", {
-			Name = "Morph",
-			AnchorPoint = vector2(0.5, 0.5),
-			Position = fromOffset(center.X, center.Y),
-			Size = fromOffset(size.X, size.Y),
-			BackgroundColor3 = Theme.Headerbar,
-			BackgroundTransparency = clamp(Clearness(), 0, 0.9),
-			ClipsDescendants = true,
-			ZIndex = 80,
-			Parent = window.Gui,
-		})
-		local page = Morph.Block(frame, Theme.Background, udim2(0.3, 2, 0.14, 0), udim2(0.7, -5, 0.86, -3), window.Radius)
-		local sidebar = Morph.Block(frame, Theme.Sidebar, udim2(0, 3, 0.14, 0), udim2(0.3, -3, 0.86, -3), window.Radius)
-		return {
-			Frame = frame,
-			Page = page,
-			Sidebar = sidebar,
-			Content = {
-				page,
-				sidebar,
-				Morph.Block(sidebar, Theme.Accent, udim2(0.08, 0, 0.05, 0), udim2(0.84, 0, 0.09, 0), 5),
-				Morph.Block(page, Theme.Element, udim2(0.05, 0, 0.06, 0), udim2(0.9, 0, 0.16, 0), 6),
-				Morph.Block(page, Theme.Element, udim2(0.05, 0, 0.27, 0), udim2(0.9, 0, 0.16, 0), 6),
-				Morph.Block(page, Theme.Element, udim2(0.05, 0, 0.48, 0), udim2(0.9, 0, 0.16, 0), 6),
-			},
-			Corner = Create("UICorner", { CornerRadius = radius, Parent = frame }),
-			Stroke = Create("UIStroke", { Color = Theme.Accent, Thickness = 2, Transparency = 0.1, Parent = frame }),
-		}
-	end
-
-	function Morph.Ease(progress: number, from: number, to: number, style: Enum.EasingStyle, direction: Enum.EasingDirection): number
-		return TweenService:GetValue(clamp((progress - from) / (to - from), 0, 1), style, direction)
-	end
-
-	function Morph.Ring(window, center: Vector2, size: Vector2, seconds: number)
-		local ring = Create("Frame", {
-			Name = "Ring",
-			AnchorPoint = vector2(0.5, 0.5),
-			Position = fromOffset(center.X, center.Y),
-			Size = fromOffset(size.X, size.Y),
-			BackgroundTransparency = 1,
-			ZIndex = 89,
-			Parent = window.Gui,
-		})
-		Create("UICorner", { CornerRadius = PILL, Parent = ring })
-		local stroke = Create("UIStroke", { Color = Theme.Accent, Thickness = 2, Parent = ring })
-		Morph.Tween(ring, seconds, Enum.EasingStyle.Quint, OUT, { Size = fromOffset(size.X + 44, size.Y + 28) })
-		Morph.Tween(stroke, seconds, Enum.EasingStyle.Quad, OUT, { Transparency = 1 })
-		delay(seconds, ring.Destroy, ring)
-	end
-
-	function Morph.Reveal(window, ghost: Ghost, speed: number)
+		window._fade.Visible = true
+		window.Body.Parent = window._slot
 		window.Holder.Visible = true
-		local out = 0.16 / speed
-		local quint = Enum.EasingStyle.Quint
-		Morph.Tween(ghost.Frame, out, quint, OUT, { BackgroundTransparency = 1 })
-		for _, block in ipairs(ghost.Content) do
-			Morph.Tween(block, out, quint, OUT, { BackgroundTransparency = 1 })
-		end
-		Morph.Tween(ghost.Stroke, out, quint, OUT, { Transparency = 1 })
-		delay(out, function()
-			if window._morph == ghost then
-				Morph.Cancel(window)
-			end
-		end)
-	end
-
-	function Morph.Play(window, showing: boolean): number
-		local view, home = window.Gui.AbsoluteSize, window._home
-		local bigCenter = vector2(home.X.Scale * view.X + home.X.Offset, home.Y.Scale * view.Y + home.Y.Offset)
-		local bigSize: Vector2 = window.Size * window.BaseScale
-		local bigRadius = window.Radius * window.BaseScale
-		local pillCenter, pillSize = Morph.Pill(window)
-		local hasPill = pillCenter ~= nil
-		local smallCenter: Vector2 = pillCenter or bigCenter
-		local smallSize: Vector2 = pillSize or bigSize * 0.86
-		local smallRadius = hasPill and smallSize.Y / 2 or bigRadius
-
-		local fromCenter = showing and smallCenter or bigCenter
-		local fromSize = showing and smallSize or bigSize
-		local fromRadius = showing and smallRadius or bigRadius
-		local fromContent = showing and 0 or 1
-		local previous: Ghost? = window._morph
-		if previous then
-			local position, size = previous.Frame.Position, previous.Frame.Size
-			fromCenter = vector2(position.X.Offset, position.Y.Offset)
-			fromSize = vector2(size.X.Offset, size.Y.Offset)
-			fromRadius = previous.Corner.CornerRadius.Offset
-			fromContent = clamp(1 - previous.Page.BackgroundTransparency, 0, 1)
-			Morph.Cancel(window)
-		end
-
-		local speed = max(UbunLuaU.AnimationSpeed, 0.05)
-		local seconds = (showing and 0.4 or 0.38) / speed
-		local alpha = clamp(Clearness(), 0, 0.9)
-		local ghost = Morph.Build(window, fromCenter, fromSize, udim(0, fromRadius))
-		window._morph = ghost
-		window.Holder.Visible = false
-
-		local goal = showing and bigCenter or smallCenter
-		local goalSize = showing and bigSize or smallSize
-		local goalRadius = showing and bigRadius or smallRadius
-		local ease = Morph.Ease
-		local quad, quart, quint, back = Enum.EasingStyle.Quad, Enum.EasingStyle.Quart, Enum.EasingStyle.Quint, Enum.EasingStyle.Back
-		local inward, inOut = Enum.EasingDirection.In, Enum.EasingDirection.InOut
-		local elapsed = 0
-
-		local function draw(progress: number)
-			local x, y, width, height, content
-			if showing then
-				y = ease(progress, 0, 0.55, quint, OUT)
-				x = y
-				width = ease(progress, 0.08, 0.72, back, OUT)
-				height = ease(progress, 0.3, 1, back, OUT)
-				content = fromContent + (1 - fromContent) * ease(progress, 0.5, 0.95, quad, OUT)
-			else
-				height = ease(progress, 0, 0.58, quint, inOut)
-				width = ease(progress, 0.16, 0.8, quart, inOut)
-				x = ease(progress, 0.34, 1, quad, inOut)
-				y = ease(progress, 0.34, 1, back, inward)
-				content = fromContent * (1 - ease(progress, 0, 0.3, quad, OUT))
-			end
-			local frame = ghost.Frame
-			frame.Position = fromOffset(fromCenter.X + (goal.X - fromCenter.X) * x, fromCenter.Y + (goal.Y - fromCenter.Y) * y)
-			frame.Size = fromOffset(fromSize.X + (goalSize.X - fromSize.X) * width, fromSize.Y + (goalSize.Y - fromSize.Y) * height)
-			ghost.Corner.CornerRadius = udim(0, max(0, fromRadius + (goalRadius - fromRadius) * clamp(height, 0, 1)))
-			ghost.Stroke.Thickness = 2 + 2 * math.sin(math.pi * progress)
-			local transparency = 1 - content * (1 - alpha)
-			for _, block in ipairs(ghost.Content) do
-				block.BackgroundTransparency = transparency
-			end
-			if not hasPill then
-				local solid = showing and ease(progress, 0, 0.5, quad, OUT) or 1 - ease(progress, 0.3, 1, quad, inOut)
-				frame.BackgroundTransparency = 1 - solid * (1 - alpha)
-				ghost.Stroke.Transparency = 1 - solid * 0.9
-			end
-		end
-
+		Apply(window)
+		local speed = 4 * max(UbunLuaU.AnimationSpeed, 0.05)
 		local function job(dt: number)
-			elapsed += dt
-			local progress = min(elapsed / seconds, 1)
-			draw(progress)
-			if progress < 1 then
-				return
-			end
-			Pulse.Remove(job)
-			if showing then
-				Morph.Reveal(window, ghost, speed)
-				return
-			end
-			Morph.Cancel(window)
-			if hasPill then
-				Morph.Ring(window, smallCenter, smallSize, 0.32 / speed)
-				Morph.Ring(window, smallCenter, smallSize, 0.55 / speed)
+			local step = min(dt, 1 / 30) * speed
+			window._progress = goal == 1 and min(window._progress + step, 1) or max(window._progress - step, 0)
+			Apply(window)
+			if window._progress == goal then
+				Settle(window)
 			end
 		end
-
-		draw(0)
-		ghost.Job = job
+		window._fadeJob = job
 		Pulse.Add(job)
-		return seconds
 	end
 
-	local function Animated(window): boolean
-		return UbunLuaU.Animations and window.Gui.AbsoluteSize.X > 0
-	end
-
-	function Window:_CancelMorph()
-		Morph.Cancel(self)
+	function Window:_CancelFade()
+		Stop(self)
 	end
 
 	function Window:Show()
@@ -7637,12 +7828,10 @@ do
 		local wasHidden = not self.Visible
 		self.Visible = true
 		self.Holder.Position = self._home
-		self.UIScale.Scale = self.BaseScale
-		if wasHidden and Animated(self) then
-			Morph.Play(self, true)
-		elseif wasHidden or not self._morph then
-			Morph.Cancel(self)
-			self.Holder.Visible = true
+		if wasHidden then
+			Fade(self)
+		elseif not self._fadeJob then
+			Settle(self)
 		end
 		self:_UpdateToggleButton()
 		return self
@@ -7654,14 +7843,8 @@ do
 		end
 		self.Visible = false
 		HideTooltip()
-		if Animated(self) then
-			local seconds = Morph.Play(self, false)
-			self:_UpdateToggleButton(self:_ButtonCenter() and seconds * 0.85 or 0)
-		else
-			Morph.Cancel(self)
-			self.Holder.Visible = false
-			self:_UpdateToggleButton()
-		end
+		Fade(self)
+		self:_UpdateToggleButton()
 		return self
 	end
 end
@@ -8036,34 +8219,8 @@ function Window:_MoveLens(index: number, instant: boolean?)
 end
 
 function Window:_ShowTitle(text: string, direction: number, animate: boolean)
-	self._titleToken = (self._titleToken or 0) + 1
-	local token = self._titleToken
-	local title, old = self.PageTitle, self._titleOut
-	local home = fromScale(0.5, 0.5)
-	if not animate or not UbunLuaU.Animations then
-		old.Visible = false
-		title.Text = text
-		Set(title, { Position = home, TextTransparency = 0 })
-		return
-	end
-	old.Text = title.Text
-	Set(old, { Position = udim2(0.5, 0, 0.5, title.Position.Y.Offset), TextTransparency = title.TextTransparency })
-	old.Visible = true
-	title.Text = text
-	Set(title, { Position = udim2(0.5, 0, 0.5, 14 * direction), TextTransparency = 1 })
-
-	local _, leaving = Tween(old, { Position = udim2(0.5, 0, 0.5, -14 * direction), TextTransparency = 1 }, 0.22)
-	delay(leaving * 0.45, function()
-		if token ~= self._titleToken or self.Destroyed then
-			return
-		end
-		local _, arriving = Tween(title, { Position = home, TextTransparency = 0 }, 0.28)
-		delay(arriving, function()
-			if token == self._titleToken and not self.Destroyed then
-				old.Visible = false
-			end
-		end)
-	end)
+	self._titleRoll = self._titleRoll or {}
+	Roll(self._titleRoll, self.PageTitle, self._titleOut, text, fromScale(0.5, 0.5), 14 * direction, animate)
 end
 
 function Window:SelectTab(tab)
@@ -8295,8 +8452,10 @@ function Window:Dialog(config)
 			end
 			return hovered and color:Lerp(Theme.Text, 0.25) or color
 		end, {
-			Size = fromScale(1, 1),
+			Position = fromOffset(6, 0),
+			Size = udim2(1, -12, 1, 0),
 			TextXAlignment = XALIGN.Center,
+			TextTruncate = Enum.TextTruncate.AtEnd,
 			ZIndex = 53,
 		})
 		Hover(button, function()
@@ -8342,7 +8501,7 @@ function Window:Destroy()
 	end
 	self.Destroyed = true
 	self.Visible = false
-	self:_CancelMorph()
+	self:_CancelFade()
 	for element in self._elements do
 		Keybinds[element] = nil
 		element:_Release()
@@ -8543,6 +8702,8 @@ function UbunLuaU:Destroy()
 		Hide.Root:Destroy()
 		Hide.Root, Hide.Leaf = nil, nil
 	end
+	Peers.Leave()
+	CConsole.destroy()
 	Tooltip.Group, Tooltip.Scale, Tooltip.Label = nil, nil, nil
 	Notices.Holder, Notices.Scale, Notices.List = nil, nil, nil
 	clear(FontRegistry)
@@ -9348,7 +9509,7 @@ do
 	local HOTSPOTS = { arrow = vector2(56 / 256, 51 / 256) }
 	local CENTER = vector2(0.5, 0.5)
 	local SIZE = 48
-	local assets, image, connection, previousIcon, shown = {}, nil, nil, nil, nil
+	local assets, image, connection, shown = {}, nil, nil, nil
 	local hooked = false
 
 	local function Decode(text)
@@ -9402,10 +9563,7 @@ do
 		if image then
 			image.Visible = false
 		end
-		if previousIcon ~= nil then
-			UserInputService.MouseIconEnabled = previousIcon
-			previousIcon = nil
-		end
+		Peers.DropCursor()
 	end
 
 	local function Inside(object, point)
@@ -9454,10 +9612,10 @@ do
 			Restore()
 			return
 		end
-		if previousIcon == nil then
-			previousIcon = UserInputService.MouseIconEnabled
+		if not Peers.TakeCursor() then
+			image.Visible = false
+			return
 		end
-		UserInputService.MouseIconEnabled = false
 		if kind ~= shown then
 			local asset = LoadAsset(kind)
 			if asset then
