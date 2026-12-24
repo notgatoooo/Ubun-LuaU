@@ -44,6 +44,9 @@ type Ghost = {
 	Stroke: UIStroke,
 	Page: Frame,
 	Title: TextLabel,
+	Sidebar: Frame,
+	Content: { Frame },
+	Job: ((dt: number) -> ())?,
 }
 
 local CConsole = (function()
@@ -6846,6 +6849,10 @@ do
 			Parent = main,
 		})
 		local pages = Create("Frame", { Name = "Pages", BackgroundTransparency = 1, ClipsDescendants = true, Size = fromScale(1, 1), ZIndex = 2, Parent = content })
+		window._groups = {
+			Create("CanvasGroup", { Name = "Transition", BackgroundTransparency = 1, Size = fromScale(1, 1), ZIndex = 2, Visible = false, Parent = pages }),
+			Create("CanvasGroup", { Name = "Transition", BackgroundTransparency = 1, Size = fromScale(1, 1), ZIndex = 2, Visible = false, Parent = pages }),
+		}
 
 		local handles = {}
 		local outside, inside = IsMobile and 14 or 6, IsMobile and 10 or 4
@@ -7181,7 +7188,12 @@ function Window:_UpdateToggleButton(after)
 		end
 		if wanted then
 			holder.Visible = true
-			Tween(self._togglePop, { Scale = 1 }, 0.35)
+			if UbunLuaU.Animations then
+				local seconds = 0.4 / max(UbunLuaU.AnimationSpeed, 0.05)
+				TweenService:Create(self._togglePop, newTweenInfo(seconds, Enum.EasingStyle.Back, OUT), { Scale = 1 }):Play()
+			else
+				self._togglePop.Scale = 1
+			end
 		else
 			local _, time = Tween(self._togglePop, { Scale = 0 }, 0.2)
 			delay(time, function()
@@ -7265,6 +7277,9 @@ do
 		local ghost: Ghost? = window._morph
 		window._morph = nil
 		if ghost then
+			if ghost.Job then
+				Pulse.Remove(ghost.Job)
+			end
 			ghost.Frame:Destroy()
 		end
 	end
@@ -7282,32 +7297,45 @@ do
 		return center, size
 	end
 
+	function Morph.Block(parent: Instance, color: Color3, position: UDim2, size: UDim2, radius: number): Frame
+		local block = Create("Frame", {
+			Name = "Block",
+			Position = position,
+			Size = size,
+			BackgroundColor3 = color,
+			ZIndex = 81,
+			Parent = parent,
+		})
+		Create("UICorner", { CornerRadius = udim(0, radius), Parent = block })
+		return block
+	end
+
 	function Morph.Build(window, center: Vector2, size: Vector2, radius: UDim): Ghost
-		local alpha = clamp(Clearness(), 0, 0.9)
 		local frame = Create("Frame", {
 			Name = "Morph",
 			AnchorPoint = vector2(0.5, 0.5),
 			Position = fromOffset(center.X, center.Y),
 			Size = fromOffset(size.X, size.Y),
 			BackgroundColor3 = Theme.Headerbar,
-			BackgroundTransparency = alpha,
+			BackgroundTransparency = clamp(Clearness(), 0, 0.9),
+			ClipsDescendants = true,
 			ZIndex = 80,
 			Parent = window.Gui,
 		})
-		local page = Create("Frame", {
-			Name = "Page",
-			AnchorPoint = vector2(0.5, 1),
-			Position = udim2(0.5, 0, 1, -3),
-			Size = udim2(1, -6, 0.86, -3),
-			BackgroundColor3 = Theme.Background,
-			BackgroundTransparency = alpha,
-			ZIndex = 81,
-			Parent = frame,
-		})
-		Create("UICorner", { CornerRadius = udim(0, window.Radius), Parent = page })
+		local page = Morph.Block(frame, Theme.Background, udim2(0.3, 2, 0.14, 0), udim2(0.7, -5, 0.86, -3), window.Radius)
+		local sidebar = Morph.Block(frame, Theme.Sidebar, udim2(0, 3, 0.14, 0), udim2(0.3, -3, 0.86, -3), window.Radius)
 		return {
 			Frame = frame,
 			Page = page,
+			Sidebar = sidebar,
+			Content = {
+				page,
+				sidebar,
+				Morph.Block(sidebar, Theme.Accent, udim2(0.08, 0, 0.05, 0), udim2(0.84, 0, 0.09, 0), 5),
+				Morph.Block(page, Theme.Element, udim2(0.05, 0, 0.06, 0), udim2(0.9, 0, 0.16, 0), 6),
+				Morph.Block(page, Theme.Element, udim2(0.05, 0, 0.27, 0), udim2(0.9, 0, 0.16, 0), 6),
+				Morph.Block(page, Theme.Element, udim2(0.05, 0, 0.48, 0), udim2(0.9, 0, 0.16, 0), 6),
+			},
 			Corner = Create("UICorner", { CornerRadius = radius, Parent = frame }),
 			Stroke = Create("UIStroke", { Color = Theme.Accent, Thickness = 2, Transparency = 0.1, Parent = frame }),
 			Title = Create("TextLabel", {
@@ -7324,6 +7352,10 @@ do
 				Parent = frame,
 			}),
 		}
+	end
+
+	function Morph.Ease(progress: number, from: number, to: number, style: Enum.EasingStyle, direction: Enum.EasingDirection): number
+		return TweenService:GetValue(clamp((progress - from) / (to - from), 0, 1), style, direction)
 	end
 
 	function Morph.Ring(window, center: Vector2, size: Vector2, seconds: number)
@@ -7343,83 +7375,117 @@ do
 		delay(seconds, ring.Destroy, ring)
 	end
 
+	function Morph.Reveal(window, ghost: Ghost, speed: number)
+		window.Holder.Visible = true
+		local out = 0.16 / speed
+		local quint = Enum.EasingStyle.Quint
+		Morph.Tween(ghost.Frame, out, quint, OUT, { BackgroundTransparency = 1 })
+		for _, block in ipairs(ghost.Content) do
+			Morph.Tween(block, out, quint, OUT, { BackgroundTransparency = 1 })
+		end
+		Morph.Tween(ghost.Stroke, out, quint, OUT, { Transparency = 1 })
+		Morph.Tween(ghost.Title, out, quint, OUT, { TextTransparency = 1 })
+		delay(out, function()
+			if window._morph == ghost then
+				Morph.Cancel(window)
+			end
+		end)
+	end
+
 	function Morph.Play(window, showing: boolean): number
 		local view, home = window.Gui.AbsoluteSize, window._home
 		local bigCenter = vector2(home.X.Scale * view.X + home.X.Offset, home.Y.Scale * view.Y + home.Y.Offset)
 		local bigSize: Vector2 = window.Size * window.BaseScale
-		local bigRadius = udim(0, window.Radius * window.BaseScale)
+		local bigRadius = window.Radius * window.BaseScale
 		local pillCenter, pillSize = Morph.Pill(window)
 		local hasPill = pillCenter ~= nil
 		local smallCenter: Vector2 = pillCenter or bigCenter
 		local smallSize: Vector2 = pillSize or bigSize * 0.86
-		local smallRadius = hasPill and udim(0, smallSize.Y / 2) or bigRadius
+		local smallRadius = hasPill and smallSize.Y / 2 or bigRadius
 
 		local fromCenter = showing and smallCenter or bigCenter
 		local fromSize = showing and smallSize or bigSize
 		local fromRadius = showing and smallRadius or bigRadius
+		local fromContent = showing and 0 or 1
 		local previous: Ghost? = window._morph
 		if previous then
 			local position, size = previous.Frame.Position, previous.Frame.Size
 			fromCenter = vector2(position.X.Offset, position.Y.Offset)
 			fromSize = vector2(size.X.Offset, size.Y.Offset)
-			fromRadius = previous.Corner.CornerRadius
+			fromRadius = previous.Corner.CornerRadius.Offset
+			fromContent = clamp(1 - previous.Page.BackgroundTransparency, 0, 1)
 			Morph.Cancel(window)
 		end
 
 		local speed = max(UbunLuaU.AnimationSpeed, 0.05)
-		local seconds = (showing and 0.32 or 0.3) / speed
+		local seconds = (showing and 0.4 or 0.38) / speed
 		local alpha = clamp(Clearness(), 0, 0.9)
-		local ghost = Morph.Build(window, fromCenter, fromSize, fromRadius)
+		local ghost = Morph.Build(window, fromCenter, fromSize, udim(0, fromRadius))
 		window._morph = ghost
 		window.Holder.Visible = false
 
-		local quint, back = Enum.EasingStyle.Quint, Enum.EasingStyle.Back
-		local sizing = showing and OUT or Enum.EasingDirection.InOut
 		local goal = showing and bigCenter or smallCenter
 		local goalSize = showing and bigSize or smallSize
-		Morph.Tween(ghost.Frame, seconds, quint, sizing, { Size = fromOffset(goalSize.X, goalSize.Y) })
-		Morph.Tween(ghost.Frame, seconds, back, showing and OUT or Enum.EasingDirection.In, { Position = fromOffset(goal.X, goal.Y) })
-		Morph.Tween(ghost.Corner, seconds, quint, sizing, { CornerRadius = showing and bigRadius or smallRadius })
+		local goalRadius = showing and bigRadius or smallRadius
+		local ease = Morph.Ease
+		local quad, quart, quint, back = Enum.EasingStyle.Quad, Enum.EasingStyle.Quart, Enum.EasingStyle.Quint, Enum.EasingStyle.Back
+		local inward, inOut = Enum.EasingDirection.In, Enum.EasingDirection.InOut
+		local elapsed = 0
 
-		if showing then
-			ghost.Page.BackgroundTransparency = 1
-			Morph.Tween(ghost.Page, seconds, quint, OUT, { BackgroundTransparency = alpha })
-			if not hasPill then
-				ghost.Frame.BackgroundTransparency = 1
-				Morph.Tween(ghost.Frame, seconds * 0.6, quint, OUT, { BackgroundTransparency = alpha })
+		local function draw(progress: number)
+			local x, y, width, height, content
+			if showing then
+				y = ease(progress, 0, 0.55, quint, OUT)
+				x = y
+				width = ease(progress, 0.08, 0.72, back, OUT)
+				height = ease(progress, 0.3, 1, back, OUT)
+				content = fromContent + (1 - fromContent) * ease(progress, 0.5, 0.95, quad, OUT)
+			else
+				height = ease(progress, 0, 0.58, quint, inOut)
+				width = ease(progress, 0.16, 0.8, quart, inOut)
+				x = ease(progress, 0.34, 1, quad, inOut)
+				y = ease(progress, 0.34, 1, back, inward)
+				content = fromContent * (1 - ease(progress, 0, 0.3, quad, OUT))
 			end
-		else
-			Morph.Tween(ghost.Page, seconds * 0.6, quint, OUT, { BackgroundTransparency = 1 })
+			local frame = ghost.Frame
+			frame.Position = fromOffset(fromCenter.X + (goal.X - fromCenter.X) * x, fromCenter.Y + (goal.Y - fromCenter.Y) * y)
+			frame.Size = fromOffset(fromSize.X + (goalSize.X - fromSize.X) * width, fromSize.Y + (goalSize.Y - fromSize.Y) * height)
+			ghost.Corner.CornerRadius = udim(0, max(0, fromRadius + (goalRadius - fromRadius) * clamp(height, 0, 1)))
+			ghost.Stroke.Thickness = 2 + 2 * math.sin(math.pi * progress)
+			local transparency = 1 - content * (1 - alpha)
+			for _, block in ipairs(ghost.Content) do
+				block.BackgroundTransparency = transparency
+			end
 			if not hasPill then
-				Morph.Tween(ghost.Frame, seconds, quint, OUT, { BackgroundTransparency = 1 })
-				Morph.Tween(ghost.Stroke, seconds, quint, OUT, { Transparency = 1 })
-				Morph.Tween(ghost.Title, seconds * 0.7, quint, OUT, { TextTransparency = 1 })
+				local solid = showing and ease(progress, 0, 0.5, quad, OUT) or 1 - ease(progress, 0.3, 1, quad, inOut)
+				frame.BackgroundTransparency = 1 - solid * (1 - alpha)
+				ghost.Stroke.Transparency = 1 - solid * 0.9
+				ghost.Title.TextTransparency = 1 - solid
 			end
 		end
 
-		delay(seconds, function()
-			if window._morph ~= ghost then
+		local function job(dt: number)
+			elapsed += dt
+			local progress = min(elapsed / seconds, 1)
+			draw(progress)
+			if progress < 1 then
 				return
 			end
-			if not showing then
-				Morph.Cancel(window)
-				if hasPill then
-					Morph.Ring(window, smallCenter, smallSize, 0.35 / speed)
-				end
+			Pulse.Remove(job)
+			if showing then
+				Morph.Reveal(window, ghost, speed)
 				return
 			end
-			window.Holder.Visible = true
-			local out = 0.14 / speed
-			Morph.Tween(ghost.Frame, out, quint, OUT, { BackgroundTransparency = 1 })
-			Morph.Tween(ghost.Page, out, quint, OUT, { BackgroundTransparency = 1 })
-			Morph.Tween(ghost.Stroke, out, quint, OUT, { Transparency = 1 })
-			Morph.Tween(ghost.Title, out, quint, OUT, { TextTransparency = 1 })
-			delay(out, function()
-				if window._morph == ghost then
-					Morph.Cancel(window)
-				end
-			end)
-		end)
+			Morph.Cancel(window)
+			if hasPill then
+				Morph.Ring(window, smallCenter, smallSize, 0.32 / speed)
+				Morph.Ring(window, smallCenter, smallSize, 0.55 / speed)
+			end
+		end
+
+		draw(0)
+		ghost.Job = job
+		Pulse.Add(job)
 		return seconds
 	end
 
@@ -7832,7 +7898,7 @@ function Window:SelectTab(tab)
 	tab:_Render()
 	self._lens.Visible = true
 	self:_MoveLens(tab.Index, previous == nil)
-	self:_ShowPage(tab.Page, direction)
+	self:_ShowPage(tab.Page, direction, previous and previous.Page)
 
 	local title = self.PageTitle
 	title.Text = tab.Title
@@ -7843,15 +7909,66 @@ function Window:SelectTab(tab)
 	return self
 end
 
-function Window:_ShowPage(page: GuiObject, direction: number)
-	page.Parent = self.Pages
-	page.Visible = true
-	if not UbunLuaU.Animations then
-		Set(page, { Position = fromOffset(0, 0) })
+function Window:_ShowPage(page: GuiObject, direction: number, previous: GuiObject?)
+	self._pageToken = (self._pageToken or 0) + 1
+	local token = self._pageToken
+	local pages = self.Pages
+	local first, second = self._groups[1], self._groups[2]
+
+	local function held(group: CanvasGroup): GuiObject?
+		return group:FindFirstChildOfClass("ScrollingFrame")
+	end
+
+	local function release(group: CanvasGroup)
+		local child = held(group)
+		if child then
+			child.Visible = child == self.SelectedTab.Page
+			child.Parent = pages
+		end
+		group.Visible = false
+	end
+
+	if not UbunLuaU.Animations or not previous then
+		release(first)
+		release(second)
+		page.Visible = true
+		page.Parent = pages
 		return
 	end
-	Set(page, { Position = fromOffset(28 * direction, 0) })
-	Tween(page, { Position = fromOffset(0, 0) }, 0.3)
+
+	local incoming, outgoing = first, second
+	if held(second) == page or (held(first) ~= page and held(first) == previous) then
+		incoming, outgoing = second, first
+	end
+
+	if held(incoming) ~= page then
+		release(incoming)
+		Set(incoming, { Position = fromOffset(40 * direction, 0), GroupTransparency = 1 })
+		page.Parent = incoming
+	end
+	if held(outgoing) ~= previous then
+		release(outgoing)
+		Set(outgoing, { Position = fromOffset(0, 0), GroupTransparency = 0 })
+		previous.Parent = outgoing
+	end
+	page.Visible, previous.Visible = true, true
+	incoming.ZIndex, outgoing.ZIndex = 3, 2
+	incoming.Visible, outgoing.Visible = true, true
+
+	local _, leaving = Tween(outgoing, { Position = fromOffset(-40 * direction, 0), GroupTransparency = 1 }, 0.22)
+
+	delay(leaving * 0.45, function()
+		if token ~= self._pageToken or self.Destroyed then
+			return
+		end
+		local _, arriving = Tween(incoming, { Position = fromOffset(0, 0), GroupTransparency = 0 }, 0.28)
+		delay(arriving, function()
+			if token == self._pageToken and not self.Destroyed then
+				release(incoming)
+				release(outgoing)
+			end
+		end)
+	end)
 end
 
 function Window:_Filter(query)
