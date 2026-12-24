@@ -571,6 +571,36 @@ do
 	})
 end
 
+do
+	local Tests = Window:AddTab({ Title = "Tests" })
+
+	Tests:AddButton({
+		Title = "Erroring button",
+		Description = "Press me to test the callback error report",
+		Callback = function()
+			error("test error from button")
+		end,
+	})
+
+	Tests:AddToggle("ErrorToggle", {
+		Title = "Erroring toggle",
+		Description = "Errors every time you flip it",
+		Callback = function(on)
+			error("test error from toggle: " .. tostring(on))
+		end,
+	})
+
+	Tests:AddToggle("EmptyDependency", {
+		Title = "Empty dependency",
+		Description = "Turn off and on to show or hide its empty options",
+		Default = true,
+	}):AddSubOptions()
+
+	Tests:AddSection("Empty section")
+
+	Window:AddTab({ Title = "Empty" })
+end
+
 Window:AddSettingsTab()
 UbunLuaU:LoadAutoload()
 
