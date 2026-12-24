@@ -845,18 +845,106 @@ local function Connect(signal: RBXScriptSignal, callback: Callback): RBXScriptCo
 	return connection
 end
 
-local SafeCall: (callback: Callback?, ...any) -> ()
+local SafeCall: (source: any, callback: Callback?, ...any) -> ()
+local Trap, Report
 do
-	local function Run(callback: Callback, ...: any)
-		local ok, err = pcall(callback, ...)
+	local traceback = debug.traceback
+	local THROTTLE, LIMIT = 3, 100
+	local seen, count = {}, 0
+
+	local function Escape(value: string): string
+		if not utf8.len(value) then
+			value = value:gsub("[\128-\255]", "?")
+		end
+		return (value:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
+	end
+
+	local function Location(source): string
+		local tab, container = source.Tab, source.Container
+		local path, depth = "", 0
+		while container and container ~= tab and depth < 8 do
+			local owner = container.Owner
+			local name = if owner then owner.Title else container.Title
+			if name then
+				path = ` > {name}{path}`
+			end
+			container = owner and owner.Container
+			depth += 1
+		end
+		return tostring(tab and tab.Title or "Unknown") .. path
+	end
+
+	function Trap(problem)
+		return { tostring(problem), traceback(nil, 2) }
+	end
+
+	function Report(source, failure)
+		local problem, trace = failure[1], failure[2]
+		local kind = source and source.Type or "Library"
+		local name = tostring(source and source.Title or "Listener")
+		local key = `{kind}\0{name}\0{problem}`
+		local now = clock()
+		local last = seen[key]
+		if last and now - last < THROTTLE then
+			return
+		end
+		if not last then
+			if count >= LIMIT then
+				clear(seen)
+				count = 0
+			end
+			count += 1
+		end
+		seen[key] = now
+
+		local line = problem:match(":(%d+):") or trace:match(":(%d+)") or "unknown"
+		local where = source and Location(source) or "Library"
+		local safe = Escape(problem)
+
+		CConsole.error(
+			`An error occurred on instance: {Escape(name)} click to show more.`,
+			`Error: {safe}\nLine: {line}\nInstance Info: {kind}, {Escape(name)} @ {Escape(where)}`
+		)
+
+		UbunLuaU:Notify({
+			Title = "Callback Error",
+			Content = `Callback Error: {safe}`,
+			Type = "Error",
+			Duration = 10,
+			Buttons = {
+				{
+					Title = "Copy Error",
+					Style = "Primary",
+					KeepOpen = true,
+					Callback = function()
+						local copied = CopyText(problem)
+						UbunLuaU:Notify({
+							Title = if copied then "Error copied" else "Can't copy",
+							Content = if copied then nil else "Your executor has no clipboard function.",
+							Type = if copied then "Success" else "Error",
+							Duration = 3,
+						})
+					end,
+				},
+				{ Title = "Open Console", KeepOpen = true, Callback = CConsole.open },
+				{ Title = "Dismiss" },
+			},
+		})
+	end
+
+	local function Finish(source, ok: boolean, failure, ...)
 		if not ok then
-			warn("[Ubun-LuaU] Callback error: " .. tostring(err))
+			Report(source, failure)
 		end
 	end
 
-	function SafeCall(callback: Callback?, ...: any)
+	local function Run(source, callback: Callback, ...: any)
+		Finish(source, xpcall(callback, Trap, ...))
+	end
+
+	function SafeCall(source, callback: Callback?, ...: any)
 		if type(callback) == "function" then
-			spawn(Run, callback, ...)
+			spawn(Run, source, callback, ...)
 		end
 	end
 end
@@ -1198,7 +1286,7 @@ end
 
 function UbunLuaU:_CatalogChanged()
 	for _, listener in ipairs(self._catalog) do
-		SafeCall(listener)
+		SafeCall(nil, listener)
 	end
 end
 
@@ -1384,7 +1472,7 @@ local function ApplyTheme(animate)
 	end
 	ApplyAlpha()
 	for _, listener in ipairs(ThemeListeners) do
-		SafeCall(listener)
+		SafeCall(nil, listener)
 	end
 end
 
@@ -2423,8 +2511,10 @@ function UbunLuaU:Notify(config: (NotifyConfig | string)?)
 				if notification.Closed or swiping() then
 					return
 				end
-				SafeCall(action.Callback)
-				notification:Close()
+				SafeCall({ Type = "NotificationButton", Title = action.Title or "OK", Tab = { Title = "Notification" } }, action.Callback)
+				if not action.KeepOpen then
+					notification:Close()
+				end
 			end)
 		end
 	end
@@ -2908,9 +2998,9 @@ function Element:_Emit(...)
 	if self.Flag then
 		UbunLuaU.Flags[self.Flag] = self:_FlagValue()
 	end
-	SafeCall(self.Callback, ...)
+	SafeCall(self, self.Callback, ...)
 	for _, callback in ipairs(self._changed) do
-		SafeCall(callback, ...)
+		SafeCall(self, callback, ...)
 	end
 end
 
@@ -2993,6 +3083,49 @@ function Element:Destroy()
 end
 
 local Container = {}
+
+function Container._Chickens(holder)
+	local label = Text(holder, "Nobody here but us chickens!", 13, "Regular", "SubText", {
+		Size = udim2(1, 0, 0, 36),
+		TextWrapped = true,
+		TextXAlignment = XALIGN.Center,
+		LayoutOrder = 2147483647,
+	})
+	local watched, shown = {}, 0
+
+	holder.ChildAdded:Connect(function(child)
+		if child == label or not child:IsA("GuiObject") then
+			return
+		end
+		local visible = child.Visible
+		local entry = { Visible = visible }
+		watched[child] = entry
+		if visible then
+			shown += 1
+			label.Visible = false
+		end
+		entry.Connection = child:GetPropertyChangedSignal("Visible"):Connect(function()
+			if entry.Visible ~= child.Visible then
+				entry.Visible = child.Visible
+				shown += if entry.Visible then 1 else -1
+				label.Visible = shown == 0
+			end
+		end)
+	end)
+
+	holder.ChildRemoved:Connect(function(child)
+		local entry = watched[child]
+		if not entry then
+			return
+		end
+		watched[child] = nil
+		entry.Connection:Disconnect()
+		if entry.Visible then
+			shown -= 1
+			label.Visible = shown == 0
+		end
+	end)
+end
 
 function Container:AddButton(a, b)
 	local opts = Args(a, b)
@@ -3098,7 +3231,7 @@ SubButton.__index = SubButton
 function Button:AddSubButton(a, b)
 	local opts = Args(a, b)
 	local parent = self
-	local sub = setmetatable({ Title = opts.Title or "Button", Callback = opts.Callback, Parent = parent, Pressed = false }, SubButton)
+	local sub = setmetatable({ Title = opts.Title or "Button", Callback = opts.Callback, Parent = parent, Pressed = false, Type = "SubButton", Tab = parent.Tab, Container = parent.Container }, SubButton)
 
 	local row = Create("Frame", {
 		Name = "SubButton",
@@ -3158,7 +3291,7 @@ function Button:AddSubButton(a, b)
 	end)
 	button.Activated:Connect(function()
 		if not parent.Locked then
-			SafeCall(sub.Callback)
+			SafeCall(sub, sub.Callback)
 		end
 	end)
 
@@ -3182,7 +3315,7 @@ function SubButton:SetCallback(callback)
 end
 
 function SubButton:Fire()
-	SafeCall(self.Callback)
+	SafeCall(self, self.Callback)
 	return self
 end
 
@@ -3255,13 +3388,15 @@ function Container:AddButtonGroup(opts)
 			state.Pressed = pressed
 			Refresh(button, pressed and 0.08 or 0.2)
 		end)
+		local source = { Type = "Button", Title = label.Text, Tab = self.Tab or self, Container = self }
 		button.Activated:Connect(function()
-			SafeCall(config.Callback)
+			SafeCall(source, config.Callback)
 		end)
 		group.Buttons[index] = {
 			Button = button,
 			SetTitle = function(_, text)
 				label.Text = text
+				source.Title = text
 			end,
 		}
 	end
@@ -3447,6 +3582,7 @@ function Toggle:AddSubOptions()
 		Owner = self,
 		_cards = {},
 	}, { __index = Container })
+	Container._Chickens(list)
 	self._subBody, self._subInner, self._subToken = body, inner, 0
 	Adopt(body)
 	return self.SubOptions
@@ -4086,10 +4222,11 @@ do
 	end
 
 	function Dropdown:_Hook(hook, value)
-		local ok, result = pcall(hook, value)
+		local ok, result = xpcall(hook, Trap, value)
 		if ok then
 			return result
 		end
+		spawn(Report, self, result)
 		return nil
 	end
 
@@ -4624,9 +4761,9 @@ do
 	end
 
 	function Keybind:_Press(state)
-		SafeCall(self.Callback, state)
+		SafeCall(self, self.Callback, state)
 		for _, callback in ipairs(self._clicked) do
-			SafeCall(callback, state)
+			SafeCall(self, callback, state)
 		end
 	end
 
@@ -4654,9 +4791,9 @@ do
 		self:_Render()
 		self:_Quiet()
 		if changed then
-			SafeCall(self.ChangedCallback, key)
+			SafeCall(self, self.ChangedCallback, key)
 			for _, callback in ipairs(self._changed) do
-				SafeCall(callback, key)
+				SafeCall(self, callback, key)
 			end
 		end
 		return self
@@ -5710,8 +5847,10 @@ do
 		local now = type(date) == "table" and date or os.date("*t")
 		local title, line = GreetingText(self.Name, now)
 		if self.Greeting then
-			local ok, customTitle, customLine = pcall(self.Greeting, self.Name, now)
-			if ok and customTitle then
+			local ok, customTitle, customLine = xpcall(self.Greeting, Trap, self.Name, now)
+			if not ok then
+				spawn(Report, self, customTitle)
+			elseif customTitle then
 				title, line = customTitle, customLine or line
 			end
 		end
@@ -6268,6 +6407,7 @@ function Tab:AddSection(title, opts)
 		List(inner, 6)
 	end
 
+	Container._Chickens(inner)
 	section.Frame, section.Content, section.Holder = frame, content, inner
 	insert(self._sections, section)
 	Adopt(frame)
@@ -7842,6 +7982,7 @@ function Window:AddTab(config, icon)
 	Padding(page, 14, 18, 18, 18)
 	List(page, 7)
 	tab.Button, tab.Page, tab.Holder = button, page, page
+	Container._Chickens(page)
 
 	Hover(button, function()
 		tab.Hovered = true
@@ -8164,7 +8305,7 @@ function Window:Dialog(config)
 		button.Activated:Connect(function()
 			if not dialog.Closed then
 				dialog:Close()
-				SafeCall(buttonConfig.Callback)
+				SafeCall({ Type = "DialogButton", Title = buttonConfig.Title or "OK", Tab = { Title = config.Title or "Dialog" } }, buttonConfig.Callback)
 			end
 		end)
 	end
@@ -8181,7 +8322,7 @@ function Window:Dialog(config)
 			end
 		end
 		dialog:Close()
-		SafeCall(config.OnDismiss)
+		SafeCall({ Type = "Dialog", Title = config.Title or "Dialog", Tab = { Title = "Window" } }, config.OnDismiss)
 	end)
 
 	Adopt(overlay)
@@ -8282,7 +8423,7 @@ do
 		BuildFonts()
 		ApplyTypography()
 		for _, listener in ipairs(FontListeners) do
-			SafeCall(listener, UbunLuaU.FontName, WeightLabel(UbunLuaU.FontWeight))
+			SafeCall(nil, listener, UbunLuaU.FontName, WeightLabel(UbunLuaU.FontWeight))
 		end
 		SettingsChanged()
 	end
@@ -8642,22 +8783,22 @@ do
 		local token = self._loadToken
 		return defer(function()
 			if self.Unloaded or token ~= self._loadToken then
-				SafeCall(callback, false, "Loading was cancelled.")
+				SafeCall(nil, callback, false, "Loading was cancelled.")
 				return
 			end
-			SafeCall(callback, self:_ApplyConfig(name, token, max(floor(perFrame or 8), 1)))
+			SafeCall(nil, callback, self:_ApplyConfig(name, token, max(floor(perFrame or 8), 1)))
 		end)
 	end
 
 	function UbunLuaU:SaveConfigAsync(name: string, callback: ConfigCallback?): thread
 		return defer(function()
-			SafeCall(callback, self:SaveConfig(name))
+			SafeCall(nil, callback, self:SaveConfig(name))
 		end)
 	end
 
 	function UbunLuaU:ListConfigsAsync(callback: (names: { string }) -> ()): thread
 		return defer(function()
-			SafeCall(callback, self:ListConfigs())
+			SafeCall(nil, callback, self:ListConfigs())
 		end)
 	end
 
@@ -8735,7 +8876,7 @@ do
 	function UbunLuaU:LoadAutoloadAsync(callback: ConfigCallback?): thread?
 		local name = self:GetAutoload()
 		if not name then
-			SafeCall(callback, false, "No autoload config set.")
+			SafeCall(nil, callback, false, "No autoload config set.")
 			return nil
 		end
 		return self:LoadConfigAsync(name, callback)
