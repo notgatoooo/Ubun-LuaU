@@ -38,6 +38,8 @@ type WindowConfig = {
 
 type ConfigCallback = (success: boolean, message: string?) -> ()
 
+local beta = false
+
 local CConsole = (function()
 	local CoreGui = game:GetService("CoreGui")
 	local RunService = game:GetService("RunService")
@@ -1594,6 +1596,16 @@ local function BuildTheme(name)
 		Theme.ToggleBorder = text:Lerp(bg, 0.55)
 	end
 
+	for key, value in overrides do
+		Theme[key] = value
+	end
+	local outline = overrides.Outline
+	if outline then
+		Theme.Border, Theme.ElementBorder, Theme.Divider = outline, outline, outline
+		Theme.InputBorder, Theme.ToggleBorder = outline, outline
+	end
+	Theme.Outline = outline or Theme.ElementBorder
+
 	Theme.Raised = dark and Theme.Element:Lerp(WHITE, 0.12) or WHITE
 	Theme.ElementPress = dark and Theme.Element:Lerp(text, 0.1) or Theme.Element:Lerp(BLACK, 0.05)
 	Theme.InputHover = Theme.Input:Lerp(text, 0.05)
@@ -2510,10 +2522,11 @@ do
 		local offset = NotifyOffset()
 		local below = Peers.Below(top, offset)
 		local target = top and udim2(0.5, 0, 0, below) or udim2(1, -16, 1, -16 - below)
-		Set(Notices.Holder, { AnchorPoint = top and vector2(0.5, 0) or vector2(1, 1) })
 		if Notices.Target ~= target then
+			local first = Notices.Target == nil
 			Notices.Target = target
-			Tween(Notices.Holder, { Position = target }, 0.3)
+			Set(Notices.Holder, { AnchorPoint = top and vector2(0.5, 0) or vector2(1, 1) })
+			Tween(Notices.Holder, { Position = target }, first and 0 or 0.3)
 		end
 		Notices.List.VerticalAlignment = top and Enum.VerticalAlignment.Top or Enum.VerticalAlignment.Bottom
 		Notices.List.HorizontalAlignment = top and Enum.HorizontalAlignment.Center
@@ -9257,7 +9270,14 @@ do
 
 		local colors = tab:AddSection("Custom colours", { Opened = false, Description = "Picking a theme resets these." })
 		local pickers = {}
-		for _, entry in ipairs({ { "Background", "Background" }, { "Element", "Cards" }, { "Text", "Text" } }) do
+		for _, entry in ipairs({
+			{ "Background", "Background" },
+			{ "Sidebar", "Sidebar" },
+			{ "Headerbar", "Title bar" },
+			{ "Element", "Cards" },
+			{ "Text", "Text" },
+			{ "Outline", "Borders and dividers" },
+		}) do
 			local key = entry[1]
 			local picker = colors:AddColorPicker("UbunLuaUColor" .. key, {
 				Title = entry[2],
@@ -9680,6 +9700,9 @@ UbunLuaU.ThemeColors = table.freeze({
 	Accent = "Accent",
 	Background = "Background",
 	Element = "Element",
+	Sidebar = "Sidebar",
+	Headerbar = "Headerbar",
+	Outline = "Outline",
 	Text = "Text",
 	SubText = "SubText",
 	Success = "Success",
@@ -9799,7 +9822,11 @@ do
 		},
 	}
 	local ok, result = pcall(function()
-		return loadstring(game:HttpGet("https://raw.githubusercontent.com/notgatoooo/Ubun-LuaU/refs/heads/main/src/enums.lua"))()
+	    if beta then
+		    return loadstring(game:HttpGet("https://raw.githubusercontent.com/notgatoooo/Ubun-LuaU/refs/heads/main/beta/src/enums.lua"))()
+        else
+            return loadstring(game:HttpGet("https://raw.githubusercontent.com/notgatoooo/Ubun-LuaU/refs/heads/main/src/enums.lua"))()
+		end
 	end)
 	if ok and type(result) == "table" then
 		for name, values in result do
