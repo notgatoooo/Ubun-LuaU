@@ -1,403 +1,632 @@
-local BETA = false
-local BASE = "https://raw.githubusercontent.com/notgatoooo/Ubun-LuaU/refs/heads/main/"
-local SOURCE = BASE .. (BETA and "beta/src/library.lua" or "src/library.lua")
+print("[Ubun-LuaU] starting showcase...")
 
 local UbunLuaU
 
-local function notify(title, content, kind, duration)
-	UbunLuaU:Notify({ Title = title, Content = content, Type = kind, Duration = duration or 4 })
+local ok, err = xpcall(function()
+local beta = true
+
+if beta then
+    UbunLuaU = loadstring(game:HttpGet("https://raw.githubusercontent.com/notgatoooo/Ubun-LuaU/refs/heads/main/beta/src/library.lua"))()
+else
+    UbunLuaU = loadstring(game:HttpGet("https://raw.githubusercontent.com/notgatoooo/Ubun-LuaU/refs/heads/main/src/library.lua"))()
 end
 
-local function printer(...)
-	local prefix = table.pack(...)
-	return function(...)
-		print(table.unpack(prefix), ...)
-	end
-end
+local Window = UbunLuaU:CreateWindow({
+	Title = "Ubun-LuaU",
+	SubTitle = "showcase",
+	Size = UDim2.fromOffset(620, 460),
+	Theme = "Ubuntu Dark",
+	Font = "Ubuntu",
+	Transparent = false,
+	Transparency = 0.25,
+	TextScale = 1,
+	Roundness = 1,
+	PlayerInfo = true,
+	NotificationPosition = "Top",
+	ToggleKey = Enum.KeyCode.RightControl,
+	UnloadOnClose = true,
+	AnimationSpeed = 0.75,
+	Folder = "Ubun-LuaU-Example",
+})
 
+local Home = Window:AddTab({ Title = "Home" })
 
-local function row(section, ...)
-	local buttons = {}
-	for _, pair in { ... } do
-		table.insert(buttons, { Title = pair[1], Callback = pair[2] })
-	end
-	return section:AddButtonGroup({ Buttons = buttons })
-end
+Home:AddGUI()
+Home:AddDivider()
 
-
-local function buildHome(Window)
-	local Home = Window:AddTab({ Title = "Home" })
-	Home:AddGUI()
-
-	Home:AddParagraph({
-		Title = "Welcome to Ubun-LuaU",
-		Content = "Drag the title bar to move, drag edges to resize, double-click to maximize. <b>Right Ctrl</b> shows or hides the window.",
-	})
-
-	local privacy = Home:AddSection("Privacy and cursor")
-	privacy:AddToggle("Anonamize", {
-		Title = "Anonymous mode",
-		Description = "Shows you as \"Player\" with a placeholder picture",
+if UbunLuaU.SetCustomCursor and UbunLuaU:SetCustomCursor(true) then
+	Home:AddToggle("CustomCursor", {
+		Title = "Custom cursor",
+		Description = "Replaces the mouse cursor while it is over the window",
+		Default = true,
 		Callback = function(on)
-			UbunLuaU:Anonamize(on)
+			UbunLuaU:SetCustomCursor(on)
 		end,
 	})
-	if UbunLuaU:SetCustomCursor(true) then
-		privacy:AddToggle("CustomCursor", {
-			Title = "Custom cursor",
-			Default = true,
-			Callback = function(on)
-				UbunLuaU:SetCustomCursor(on)
-			end,
+end
+
+Home:AddParagraph({
+	Title = "Welcome to Ubun-LuaU",
+	Content = "The round buttons at the top right minimize the window into the Open UI pill, "
+		.. "maximize it (double-clicking the title bar does the same) and close it. "
+		.. "Drag a maximized window to shrink it back, or drag it to the top edge to maximize it. "
+		.. "Drag any edge or corner to resize the window. "
+		.. "<b>Right Ctrl</b> shows or hides the window.",
+})
+
+Home:AddButton({
+	Title = "Say hello",
+	Description = "Sends a notification with buttons",
+	Tooltip = "Hover over any element, or long-press it on mobile, to see its tooltip",
+	Callback = function()
+		UbunLuaU:Notify({
+			Title = "Hello!",
+			Content = "Swipe me left or right to dismiss. Hovering pauses the timer.",
+			Duration = 8,
+			Buttons = {
+				{ Title = "Nice", Callback = function() print("nice") end },
+				{ Title = "Dismiss" },
+			},
 		})
-	end
+	end,
+})
 
-	local actions = Home:AddSection("Buttons")
-	actions:AddButton({
-		Title = "Say hello",
-		Description = "A notification with buttons",
-		Tooltip = "Every element can have a tooltip",
+Home:AddButton({
+	Title = "Primary action",
+	Style = "Primary",
+	Callback = function()
+		print("primary pressed")
+	end,
+})
+
+local teleports = Home:AddButton({
+	Title = "Teleports",
+	Description = "A button with sub-buttons. Click it to expand.",
+	SubButtons = {
+		{ Title = "Spawn", Callback = function() print("-> spawn") end },
+		{ Title = "Shop", Description = "safe zone", Callback = function() print("-> shop") end },
+	},
+})
+teleports:AddSubButton({ Title = "Boss arena", Callback = function() print("-> boss") end })
+
+Home:AddButtonGroup({
+	Buttons = {
+		{ Title = "Rejoin", Callback = function() print("rejoin") end },
+		{ Title = "Copy ID", Callback = function() print(game.PlaceId) end },
+		{ Title = "Execute", Style = "Primary", Callback = function() print("run") end },
+	},
+})
+
+Home:AddSegmented("AimMode", {
+	Title = "Aim mode",
+	Values = { "Legit", "Blatant", "Off" },
+	Default = "Legit",
+	Callback = function(mode)
+		print("mode", mode)
+	end,
+})
+
+local loading = Home:AddProgress({ Title = "Farm progress", Description = "Display only", Default = 35 })
+
+Home:AddDivider()
+local status = Home:AddLabel("Status: <b>idle</b>")
+
+local Controls = Window:AddTab({ Title = "Controls" })
+
+local toggles = Controls:AddSection("Toggles", { Description = "Sections are boxed lists, like Ubuntu's Settings app." })
+local autoFarm = toggles:AddToggle("AutoFarm", {
+	Title = "Auto farm",
+	Description = "Tap it, or drag the knob left and right",
+	Default = false,
+	Callback = function(on)
+		status:SetText("Status: <b>" .. (on and "farming" or "idle") .. "</b>")
+		loading:SetValue(on and 100 or 35)
+	end,
+})
+local farmOptions = autoFarm:AddSubOptions()
+farmOptions:AddSlider("FarmRange", { Title = "Range", Min = 10, Max = 200, Default = 60, Suffix = " studs" })
+farmOptions:AddToggle("FarmBosses", { Title = "Include bosses", Description = "Only shows while auto farm is on" })
+toggles:AddToggle("AutoSell", { Title = "Auto sell", Style = "Checkbox", Default = true })
+toggles:AddToggle("Premium", { Title = "Premium feature" }):Lock("Premium only")
+
+local numbers = Controls:AddSection("Numbers")
+numbers:AddSlider("WalkSpeed", {
+	Title = "Walk speed",
+	Min = 16,
+	Max = 200,
+	Default = 16,
+	Increment = 1,
+	Suffix = " studs",
+	Callback = function(value)
+		print("speed", value)
+	end,
+})
+numbers:AddSlider("FOV", {
+	Title = "Field of view",
+	Description = "Only fires when you let go",
+	Min = 70,
+	Max = 120,
+	Default = 70,
+	Finished = true,
+	Callback = function(value)
+		print("fov", value)
+	end,
+})
+numbers:AddStepper("Clones", {
+	Title = "Clones",
+	Description = "Tap or hold - / +",
+	Min = 0,
+	Max = 20,
+	Step = 1,
+	Default = 2,
+	Callback = function(value)
+		print("clones", value)
+	end,
+})
+
+local inputs = Controls:AddSection("Inputs", { Opened = false })
+inputs:AddInput("Message", { Title = "Message", Placeholder = "type something", MaxLength = 32, Callback = print })
+inputs:AddInput("Amount", { Title = "Amount", Description = "1 to 100", Numeric = true, Min = 1, Max = 100, Finished = true, Default = "10", Callback = print })
+
+local Selection = Window:AddTab({ Title = "Selection" })
+
+local weapon = Selection:AddDropdown("Weapon", {
+	Title = "Weapon",
+	Values = { "Sword", "Bow", "Staff" },
+	Default = "Sword",
+	Callback = function(value)
+		print("weapon", value)
+	end,
+})
+
+Selection:AddDropdown("Targets", {
+	Title = "Targets",
+	Description = "Multi-select with search, Select all and Clear",
+	Values = { "Zombie", "Skeleton", "Spider", "Slime", "Golem", "Wraith", "Dragon", "Bandit", "Knight" },
+	Multi = true,
+	Default = { "Zombie", "Slime" },
+	Callback = function(selected)
+		local names = {}
+		for name in selected do
+			table.insert(names, name)
+		end
+		print("targets", table.concat(names, ", "))
+	end,
+})
+
+Selection:AddPlayerDropdown("Victim", {
+	Title = "Player",
+	Description = "Lists the server's players and stays up to date",
+	Callback = function(name)
+		print("player", name)
+	end,
+})
+
+Selection:AddButton({
+	Title = "Refresh weapons",
+	Callback = function()
+		weapon:SetValues({ "Sword", "Bow", "Staff", "Spear", "Axe" })
+	end,
+})
+
+Selection:AddKeybind("FlyKey", {
+	Title = "Fly",
+	Default = "F",
+	Mode = "Toggle",
+	Callback = function(active)
+		print("fly", active)
+	end,
+	ChangedCallback = function(newKey)
+		print("fly key is now", newKey)
+	end,
+})
+Selection:AddKeybind("SprintKey", { Title = "Sprint (hold)", Default = Enum.KeyCode.LeftShift, Mode = "Hold" })
+
+Selection:AddColorPicker("EspColor", {
+	Title = "ESP colour",
+	Description = "Presets, recent colours, copy / paste and rainbow are inside",
+	Default = Color3.fromRGB(255, 80, 120),
+	Transparency = 0,
+	Callback = function(color, transparency)
+		print("esp", color, transparency)
+	end,
+})
+
+local More = Window:AddTab({ Title = "More" })
+
+More:AddTeamDropdown("Team", {
+	Title = "Team",
+	Description = "Lists the server's teams with their colours",
+	Callback = function(team)
+		print("team", team)
+	end,
+})
+
+More:AddRadio("Quality", {
+	Title = "Quality",
+	Values = { "Low", "Medium", "High" },
+	Default = "Medium",
+	Callback = function(value)
+		print("quality", value)
+	end,
+})
+
+More:AddViewport({
+	Title = "Your character",
+	Description = "Drag to turn it",
+	Height = 200,
+})
+
+More:AddImage({
+	Title = "Image",
+	Image = 118685771787843,
+	Height = 90,
+})
+
+More:AddCode({
+	Title = "Loader",
+	Code = 'loadstring(game:HttpGet("https://raw.githubusercontent.com/notgatoooo/Ubun-LuaU/refs/heads/main/src/library.lua"))()',
+})
+
+local Extras = Window:AddTab({ Title = "Extras" })
+
+Extras:AddButton({
+	Title = "Notifications",
+	SubButtons = {
+		{ Title = "Info", Callback = function()
+			UbunLuaU:Notify({ Title = "Info", Content = "Uses the accent colour.", Duration = 4 })
+		end },
+		{ Title = "Success", Callback = function()
+			UbunLuaU:Notify({ Title = "Saved", Content = "Everything went fine.", Type = "Success", Duration = 4 })
+		end },
+		{ Title = "Warning", Callback = function()
+			UbunLuaU:Notify({ Title = "Careful", Content = "Something looks off.", Type = "Warning", Duration = 4 })
+		end },
+		{ Title = "Error (stays until closed)", Callback = function()
+			UbunLuaU:Notify({ Title = "Failed", Content = "Close me with the X.", Type = "Error", Duration = 0 })
+		end },
+	},
+})
+
+Extras:AddButton({
+	Title = "Open dialog",
+	Callback = function()
+		Window:Dialog({
+			Title = "Reset settings?",
+			Content = "This turns auto farm off. Tap outside to cancel.",
+			Buttons = {
+				{ Title = "Cancel", Style = "Default" },
+				{ Title = "Reset", Style = "Danger", Callback = function()
+					autoFarm:SetValue(false)
+				end },
+			},
+		})
+	end,
+})
+
+Extras:AddButton({
+	Title = "Window",
+	SubButtons = {
+		{ Title = "Minimize", Callback = function() Window:Minimize() end },
+		{ Title = "Buttons: macOS", Callback = function() Window:SetControlStyle("macOS") end },
+		{ Title = "Buttons: Ubuntu", Callback = function() Window:SetControlStyle("Ubuntu") end },
+		{ Title = "Invert UI on / off", Callback = function() UbunLuaU:SetRightToLeft(not UbunLuaU.RightToLeft) end },
+		{ Title = "Maximize / restore", Callback = function() Window:Maximize() end },
+		{ Title = "Collapse sidebar", Callback = function() Window:SetSidebarCollapsed(not Window.SidebarCollapsed) end },
+		{ Title = "Scale 80%", Callback = function() Window:SetScale(0.8) end },
+		{ Title = "Scale 100%", Callback = function() Window:SetScale(1) end },
+		{ Title = "Transparent on / off", Callback = function() UbunLuaU:SetTransparent(not UbunLuaU.Transparent) end },
+		{ Title = "Font: Gotham", Callback = function() UbunLuaU:SetFont("Gotham") end },
+		{ Title = "Font: Ubuntu Bold", Callback = function() UbunLuaU:SetFont("Ubuntu", "Bold") end },
+		{ Title = "Font: Ubuntu Regular", Callback = function() UbunLuaU:SetFont("Ubuntu", "Regular") end },
+		{ Title = "Rounder corners", Callback = function() UbunLuaU:SetRoundness(1.6) end },
+		{ Title = "Custom background", Callback = function() UbunLuaU:SetColor("Background", Color3.fromRGB(18, 22, 34)) end },
+		{ Title = "Reset colours", Callback = function() UbunLuaU:ResetColors() end },
+		{ Title = "Theme: Ubuntu Light", Callback = function() UbunLuaU:SetTheme("Ubuntu Light") end },
+		{ Title = "Theme: Ubuntu Dark", Callback = function() UbunLuaU:SetTheme("Ubuntu Dark") end },
+	},
+})
+
+autoFarm:OnChanged(function(on)
+	print("AutoFarm flag:", UbunLuaU.Flags.AutoFarm, "option value:", UbunLuaU.Options.AutoFarm.Value, on)
+end)
+
+do
+	local Advanced = Window:AddTab({ Title = "Advanced" })
+
+	local live = Advanced:AddSection("Live updates")
+	local note = live:AddParagraph({ Title = "Paragraph", Content = "Press a button below to change me." })
+	local code = live:AddCode({ Title = "Code", Code = "print('hello')" })
+	local meter = live:AddProgress({ Title = "Meter", Default = 20 })
+	local level = live:AddSlider("Level", { Title = "Level", Min = 0, Max = 100, Default = 50 })
+	local counter = live:AddStepper("Counter", { Title = "Counter", Min = 0, Max = 10, Default = 0 })
+	local target = live:AddButton({ Title = "Target", Callback = function() print("target pressed") end })
+
+	live:AddButtonGroup({
+		Buttons = {
+			{ Title = "Update", Callback = function()
+				note:SetContent("Updated at " .. os.date("%X"))
+				code:SetCode("print('updated')")
+				meter:SetMax(200)
+				meter:SetValue(150)
+				level:SetMin(10)
+				level:SetMax(500)
+				counter:Increment(1)
+			end },
+			{ Title = "Rename", Callback = function()
+				target:SetTitle("Renamed")
+				target:SetDesc("New description")
+				target:SetTooltip("New tooltip")
+				target:SetCallback(function() print("new callback") end)
+			end },
+			{ Title = "Hide / show", Callback = function()
+				target:SetVisible(not target.Frame.Visible)
+			end },
+		},
+	})
+	live:AddButtonGroup({
+		Buttons = {
+			{ Title = "Lock", Callback = function() level:Lock("Locked from code") end },
+			{ Title = "Unlock", Callback = function() level:Unlock() end },
+			{ Title = "Fire target", Callback = function() target:Fire() end },
+		},
+	})
+
+	local lists = Advanced:AddSection("Lists and keys")
+	local items = lists:AddDropdown("Items", { Title = "Items", Values = { "Apple", "Banana" }, Multi = true })
+	local bind = lists:AddKeybind("MenuKey", { Title = "Test key", Default = "G", Mode = "Toggle" })
+	bind:OnClick(function() print("key state", bind:GetState()) end)
+	local tint = lists:AddColorPicker("Tint", { Title = "Tint", Default = Color3.fromRGB(233, 84, 32) })
+
+	lists:AddButtonGroup({
+		Buttons = {
+			{ Title = "Add item", Callback = function() items:AddValue("Cherry") end },
+			{ Title = "Remove item", Callback = function() items:RemoveValue("Cherry") end },
+			{ Title = "Print picked", Callback = function() print(table.concat(items:GetActiveValues(), ", ")) end },
+		},
+	})
+	lists:AddButtonGroup({
+		Buttons = {
+			{ Title = "Hold mode", Callback = function() bind:SetMode("Hold") end },
+			{ Title = "Rainbow", Callback = function() tint:SetRainbow(not tint.Rainbow) end },
+			{ Title = "Use as accent", Callback = function() UbunLuaU:SetAccent(tint.Value) end },
+		},
+	})
+
+	local media = Advanced:AddSection("Media")
+	local greeting = media:AddGUI()
+	local viewport = media:AddViewport({ Title = "Preview", Height = 160 })
+	local picture = media:AddImage({ Image = 118685771787843, Height = 60 })
+	media:AddButton({
+		Title = "Change media",
 		Callback = function()
-			UbunLuaU:Notify({
-				Title = "Hello!",
-				Content = "Swipe to dismiss. Hovering pauses the timer.",
-				Duration = 8,
-				Buttons = { { Title = "Nice", Callback = printer("nice") }, { Title = "Dismiss" } },
-			})
+			greeting:SetName("friend")
+			viewport:SetSpin(1)
+			viewport:SetZoom(1.5)
+			viewport:Refresh()
+			picture:SetHeight(120)
 		end,
 	})
-	actions:AddButton({ Title = "Primary action", Style = "Primary", Callback = printer("primary") })
 
-	local teleports = actions:AddButton({
-		Title = "Teleports",
-		Description = "Click to expand sub-buttons",
-		SubButtons = {
-			{ Title = "Spawn", Callback = printer("-> spawn") },
-			{ Title = "Shop", Description = "safe zone", Callback = printer("-> shop") },
+	local configs = Advanced:AddSection("Configs")
+	UbunLuaU:SetFolder("Ubun-LuaU-Example")
+	local function report(success, message)
+		UbunLuaU:Notify({ Title = "Config", Content = success and "Done." or tostring(message), Type = success and "Success" or "Error", Duration = 4 })
+	end
+	configs:AddButtonGroup({
+		Buttons = {
+			{ Title = "Save", Callback = function() report(UbunLuaU:SaveConfig("example")) end },
+			{ Title = "Load", Callback = function() report(UbunLuaU:LoadConfig("example")) end },
+			{ Title = "Delete", Callback = function() report(UbunLuaU:DeleteConfig("example")) end },
 		},
 	})
-	teleports:AddSubButton({ Title = "Boss arena", Callback = printer("-> boss") })
-
-	actions:AddButton({
-		Title = "Notification types",
-		SubButtons = {
-			{ Title = "Info", Callback = function() notify("Info", "Uses the accent colour.") end },
-			{ Title = "Success", Callback = function() notify("Saved", "Everything went fine.", "Success") end },
-			{ Title = "Warning", Callback = function() notify("Careful", "Something looks off.", "Warning") end },
-			{ Title = "Error (stays)", Callback = function() notify("Failed", "Close me with the X.", "Error", 0) end },
+	configs:AddButtonGroup({
+		Buttons = {
+			{ Title = "Autoload", Callback = function() report(UbunLuaU:SetAutoload("example")) end },
+			{ Title = "List", Callback = function() print(table.concat(UbunLuaU:ListConfigs(), ", "), UbunLuaU:GetAutoload()) end },
+			{ Title = "Support", Callback = function()
+				for name, supported in UbunLuaU:GetSupport() do
+					print(name, supported)
+				end
+			end },
 		},
 	})
-	actions:AddButton({
-		Title = "Open dialog",
+
+	local appearance = Advanced:AddSection("Appearance and window")
+	UbunLuaU:AddTheme("Midnight", { Accent = Color3.fromRGB(90, 130, 255), Background = Color3.fromRGB(18, 20, 30) })
+	UbunLuaU:AddFont("Pixel", Enum.Font.Arcade)
+	UbunLuaU:OnThemeChanged(function() print("theme changed", UbunLuaU.ThemeName) end)
+	UbunLuaU:OnFontChanged(function() print("font changed", UbunLuaU.FontName) end)
+	UbunLuaU:OnUnload(function() print("unloaded") end)
+
+	appearance:AddButtonGroup({
+		Buttons = {
+			{ Title = "Midnight", Callback = function() UbunLuaU:SetTheme("Midnight") end },
+			{ Title = "Pixel font", Callback = function() UbunLuaU:SetFont("Pixel") end },
+			{ Title = "Bold", Callback = function() UbunLuaU:SetFontWeight("Bold") end },
+		},
+	})
+	appearance:AddButtonGroup({
+		Buttons = {
+			{ Title = "Big text", Callback = function() UbunLuaU:SetTextScale(1.2) end },
+			{ Title = "More clear", Callback = function() UbunLuaU:SetTransparent(true) UbunLuaU:SetTransparency(0.5) end },
+			{ Title = "Animations", Callback = function() UbunLuaU:SetAnimations(not UbunLuaU.Animations) end },
+		},
+	})
+	appearance:AddButtonGroup({
+		Buttons = {
+			{ Title = "Notify bottom", Callback = function() UbunLuaU:SetNotificationPosition("Bottom") end },
+			{ Title = "Search", Callback = function() Window:SetSearchOpen(not Window.SearchOpen) end },
+			{ Title = "Home tab", Callback = function() Window:SelectTab(Home) end },
+		},
+	})
+	appearance:AddButtonGroup({
+		Buttons = {
+			{ Title = "Retitle", Callback = function() Window:SetTitle("My Hub") Window:SetSubTitle("v1.0") end },
+			{ Title = "Resize", Callback = function() Window:SetSize(Vector2.new(560, 400)) end },
+			{ Title = "Use F4", Callback = function() Window:SetToggleKey(Enum.KeyCode.F4) end },
+		},
+	})
+	appearance:AddButton({
+		Title = "Unload UI",
+		Style = "Danger",
 		Callback = function()
 			Window:Dialog({
-				Title = "Are you sure?",
-				Content = "Tap outside to cancel.",
+				Title = "Unload?",
+				Content = "This removes the whole UI.",
 				Buttons = {
-					{ Title = "Cancel", Style = "Default" },
-					{ Title = "Yes", Style = "Danger", Callback = printer("confirmed") },
+					{ Title = "Cancel" },
+					{ Title = "Unload", Style = "Danger", Callback = function() UbunLuaU:Destroy() end },
 				},
 			})
 		end,
 	})
-	row(actions, { "Rejoin", printer("rejoin") }, { "Place ID", printer(game.PlaceId) })
-
-	return Home
 end
 
-
-local function buildElements(Window)
-	local Elements = Window:AddTab({ Title = "Elements" })
-
-	local toggles = Elements:AddSection("Toggles")
-	local status = toggles:AddLabel("Status: <b>idle</b>")
-	local progress
-	local autoFarm = toggles:AddToggle("AutoFarm", {
-		Title = "Auto farm",
-		Description = "Tap or drag the knob",
-		Callback = function(on)
-			status:SetText("Status: <b>" .. (on and "farming" or "idle") .. "</b>")
-			progress:SetValue(on and 100 or 35)
-		end,
-	})
-	autoFarm:OnChanged(function()
-		print("flag:", UbunLuaU.Flags.AutoFarm, "option:", UbunLuaU.Options.AutoFarm.Value)
-	end)
-	local farm = autoFarm:AddSubOptions()
-	farm:AddSlider("FarmRange", { Title = "Range", Min = 10, Max = 200, Default = 60, Suffix = " studs" })
-	farm:AddToggle("FarmBosses", { Title = "Include bosses" })
-	toggles:AddToggle("AutoSell", { Title = "Auto sell", Style = "Checkbox", Default = true })
-	toggles:AddToggle("Premium", { Title = "Premium feature" }):Lock("Premium only")
-	progress = toggles:AddProgress({ Title = "Farm progress", Default = 35 })
-
-	local numbers = Elements:AddSection("Numbers and text", { Opened = false })
-	numbers:AddSlider("WalkSpeed", { Title = "Walk speed", Min = 16, Max = 200, Increment = 1, Suffix = " studs", Callback = printer("speed") })
-	numbers:AddSlider("FOV", { Title = "Field of view", Description = "Fires on release", Min = 70, Max = 120, Finished = true, Callback = printer("fov") })
-	numbers:AddStepper("Clones", { Title = "Clones", Min = 0, Max = 20, Default = 2, Callback = printer("clones") })
-	numbers:AddDivider()
-	numbers:AddInput("Message", { Title = "Message", Placeholder = "type something", MaxLength = 32, Callback = printer("message") })
-	numbers:AddInput("Amount", { Title = "Amount", Numeric = true, Min = 1, Max = 100, Finished = true, Default = "10", Callback = printer("amount") })
-
-	local choices = Elements:AddSection("Choices and keys", { Opened = false })
-	choices:AddSegmented("AimMode", { Title = "Aim mode", Values = { "Legit", "Blatant", "Off" }, Callback = printer("mode") })
-	choices:AddRadio("Quality", { Title = "Quality", Values = { "Low", "Medium", "High" }, Default = "Medium", Callback = printer("quality") })
-	local weapon = choices:AddDropdown("Weapon", { Title = "Weapon", Values = { "Sword", "Bow", "Staff" }, Default = "Sword", Callback = printer("weapon") })
-	choices:AddDropdown("Targets", {
-		Title = "Targets",
-		Description = "Multi-select with search",
-		Values = { "Zombie", "Skeleton", "Spider", "Slime", "Golem", "Wraith", "Dragon", "Bandit", "Knight" },
-		Multi = true,
-		Default = { "Zombie", "Slime" },
-		Callback = function(selected)
-			local names = {}
-			for name in selected do
-				table.insert(names, name)
-			end
-			print("targets", table.concat(names, ", "))
-		end,
-	})
-	choices:AddPlayerDropdown("Victim", { Title = "Player", Callback = printer("player") })
-	choices:AddTeamDropdown("Team", { Title = "Team", Callback = printer("team") })
-	choices:AddKeybind("FlyKey", { Title = "Fly", Default = "F", Callback = printer("fly"), ChangedCallback = printer("fly key") })
-	choices:AddKeybind("SprintKey", { Title = "Sprint (hold)", Default = Enum.KeyCode.LeftShift, Mode = "Hold" })
-	choices:AddColorPicker("EspColor", { Title = "ESP colour", Default = Color3.fromRGB(255, 80, 120), Transparency = 0, Callback = printer("esp") })
-
-	local media = Elements:AddSection("Media and code", { Opened = false })
-	local greeting = media:AddGUI()
-	local viewport = media:AddViewport({ Title = "Your character", Description = "Drag to turn it", Height = 180 })
-	local picture = media:AddImage({ Title = "Image", Image = 118685771787843, Height = 70 })
-	media:AddCode({ Title = "Loader", Code = `loadstring(game:HttpGet("{SOURCE}"))()` })
-	row(media, { "Change media", function()
-		greeting:SetName("friend")
-		viewport:SetSpin(1)
-		viewport:SetZoom(1.5)
-		viewport:Refresh()
-		picture:SetHeight(120)
-	end })
-
-	local live = Elements:AddSection("Live updates from code", { Opened = false })
-	local note = live:AddParagraph({ Title = "Paragraph", Content = "Press Update to change me." })
-	local code = live:AddCode({ Title = "Code", Code = "print('hello')" })
-	local meter = live:AddProgress({ Title = "Meter", Default = 20 })
-	local level = live:AddSlider("Level", { Title = "Level", Min = 0, Max = 100, Default = 50 })
-	local counter = live:AddStepper("Counter", { Title = "Counter", Min = 0, Max = 10 })
-	local target = live:AddButton({ Title = "Target", Callback = printer("target") })
-	local items = live:AddDropdown("Items", { Title = "Items", Values = { "Apple", "Banana" }, Multi = true })
-	local bind = live:AddKeybind("MenuKey", { Title = "Test key", Default = "G" })
-	bind:OnClick(function()
-		print("key state", bind:GetState())
-	end)
-	local tint = live:AddColorPicker("Tint", { Title = "Tint", Default = Color3.fromRGB(233, 84, 32) })
-
-	row(live,
-		{ "Update", function()
-			note:SetContent("Updated at " .. os.date("%X"))
-			code:SetCode("print('updated')")
-			meter:SetMax(200)
-			meter:SetValue(150)
-			level:SetMin(10)
-			level:SetMax(500)
-			counter:Increment(1)
-		end },
-		{ "Rename", function()
-			target:SetTitle("Renamed")
-			target:SetDesc("New description")
-			target:SetTooltip("New tooltip")
-			target:SetCallback(printer("new callback"))
-		end },
-		{ "Hide / show", function() target:SetVisible(not target.Frame.Visible) end })
-	row(live,
-		{ "Lock", function() level:Lock("Locked from code") end },
-		{ "Unlock", function() level:Unlock() end },
-		{ "Fire target", function() target:Fire() end })
-	row(live,
-		{ "Add item", function() items:AddValue("Cherry") end },
-		{ "Remove item", function() items:RemoveValue("Cherry") end },
-		{ "Print picked", function() print(table.concat(items:GetActiveValues(), ", ")) end })
-	row(live,
-		{ "Hold mode", function() bind:SetMode("Hold") end },
-		{ "Rainbow", function() tint:SetRainbow(not tint.Rainbow) end },
-		{ "Use as accent", function() UbunLuaU:SetAccent(tint.Value) end },
-		{ "More weapons", function() weapon:SetValues({ "Sword", "Bow", "Staff", "Spear", "Axe" }) end })
-end
-
-
-local function buildConsole(Window)
+do
 	local cconsole = UbunLuaU.cconsole
-	local Console = Window:AddTab({ Title = "Console" })
 
-	local demo = Console:AddSection("Demo logs")
-	demo:AddButton({
-		Title = "Send demo logs",
-		Style = "Primary",
-		Callback = function()
-			cconsole.error("Failed to load config", "config.json was not found.")
-			cconsole.warn("Slow response", "The request took 4.2 seconds.", Enum.Font.Gotham)
-			cconsole.print("<b>Bold</b> and <i>italic</i>", '<font color="#00BFA5">Coloured</font>, <u>underlined</u>.', "Code", 700)
-			cconsole.info("Version", "You are on version 1.0.", "SourceSans", "SemiBold")
-			cconsole.success("Saved", "Your settings were saved.")
-			cconsole.serror("Connection lost")
-			cconsole.swarn("Low memory", Enum.Font.Gotham, Enum.FontWeight.Bold)
-			cconsole.sprint("Ready")
-			cconsole.ssuccess("All tests passed")
-			cconsole.sinfo("Simple info")
+	cconsole.error("Failed to load config", "config.json was not found.")
+	cconsole.warn("Slow response", "The request took 4.2 seconds.", Enum.Font.Gotham)
+	cconsole.print("Loaded", "All modules started.\nNo problems found.", "Code", 700)
+	cconsole.info("Version", "You are on version 1.0.", "SourceSans", "SemiBold")
+	cconsole.success("Saved", "Your settings were saved.")
 
-			cconsole.custom(false, "Custom dropdown", "This is the description.", "Gotham", "Bold", {
-				"A plain line",
-				{ text = "A green line", color = Color3.fromRGB(90, 225, 190), icon = "circle-check" },
-				{ text = "Copy the link", copy = "https://example.com", icon = "chain-link" },
-				{ text = "Click me", onclick = function() cconsole.sinfo("Clicked") end, icon = "flag" },
-			}, true, Color3.fromRGB(205, 165, 255), "star", nil, "Copy all", true)
-			cconsole.custom(true, "Custom simple row (click to copy)", nil, nil, nil, nil, true, Color3.fromRGB(90, 225, 190), "circle-check")
+	cconsole.serror("Connection lost")
+	cconsole.swarn("Low memory", Enum.Font.Gotham, Enum.FontWeight.Bold)
+	cconsole.sprint("Ready")
+	cconsole.ssuccess("All tests passed")
 
-			local entries = {}
-			for name, icon in cconsole.enum.icons do
-				table.insert(entries, { text = name, icon = icon })
-			end
-			table.sort(entries, function(a, b) return a.text < b.text end)
-			cconsole.custom(false, "All icons", nil, nil, nil, entries, false, nil, cconsole.enum.icons.passed)
-			cconsole.open()
-		end,
+	for index = 1, 3 do
+		cconsole.sinfo(`Message {index}`)
+	end
+
+	cconsole.custom(false, "Custom dropdown", "This is the description.", "Gotham", "Bold", {
+		"A plain line",
+		{ text = "A green line", color = Color3.fromRGB(90, 225, 190), icon = "circle-check" },
+		{ text = "Copy the link", copy = "https://example.com", icon = "chain-link" },
+		{ text = "Click me", onclick = function() cconsole.sinfo("Clicked") end, icon = "flag" },
+	}, true, Color3.fromRGB(205, 165, 255), "star", nil, "Copy all", true)
+
+	cconsole.custom(true, "Custom simple row (click to copy)", nil, nil, nil, nil, true, Color3.fromRGB(90, 225, 190), "circle-check")
+
+	local entries = {}
+	for name, icon in cconsole.enum.icons do
+		table.insert(entries, { text = name, icon = icon })
+	end
+	table.sort(entries, function(a, b)
+		return a.text < b.text
+	end)
+	cconsole.custom(false, "All icons", nil, nil, nil, entries, false, nil, cconsole.enum.icons.passed)
+
+	cconsole.print("<b>Bold</b> and <i>italic</i>", '<font color="#00BFA5">Colored</font> description, <u>underlined</u>.')
+
+	Extras:AddButton({
+		Title = "Open console",
+		Description = "Shows the cconsole demo logs",
+		Callback = cconsole.open,
 	})
-	demo:AddButton({ Title = "Open console", Callback = cconsole.open })
 
-	local custom = Console:AddSection("Make your own", { Opened = false })
-	local title = custom:AddInput("PrintTitle", { Title = "Title", Placeholder = "My message" })
-	local text = custom:AddInput("PrintText", { Title = "Description", Placeholder = "optional" })
+	local prints = Extras:AddSection("Console prints", { Description = "Each button logs one line" })
+
+	local function addPrint(title, callback)
+		prints:AddButton({
+			Title = title,
+			Callback = function()
+				callback()
+				cconsole.open()
+			end,
+		})
+	end
+
+	addPrint("Print", function() cconsole.print("Print", "This is a print.") end)
+	addPrint("Info", function() cconsole.info("Info", "This is an info message.") end)
+	addPrint("Success", function() cconsole.success("Success", "This is a success message.") end)
+	addPrint("Warn", function() cconsole.warn("Warn", "This is a warning.") end)
+	addPrint("Error", function() cconsole.error("Error", "This is an error.") end)
+	addPrint("Simple print", function() cconsole.sprint("Simple print") end)
+	addPrint("Simple info", function() cconsole.sinfo("Simple info") end)
+	addPrint("Simple success", function() cconsole.ssuccess("Simple success") end)
+	addPrint("Simple warn", function() cconsole.swarn("Simple warn") end)
+	addPrint("Simple error", function() cconsole.serror("Simple error") end)
+
+	local custom = Extras:AddSection("Custom print", { Description = "Make your own" })
+	local customTitle = custom:AddInput("PrintTitle", { Title = "Title", Placeholder = "My message" })
+	local customText = custom:AddInput("PrintText", { Title = "Description", Placeholder = "optional" })
+
 	local iconNames = {}
 	for name in cconsole.enum.icons do
 		table.insert(iconNames, name)
 	end
 	table.sort(iconNames)
-	local icon = custom:AddDropdown("PrintIcon", { Title = "Icon", Values = iconNames, Default = "info" })
-	local color = custom:AddColorPicker("PrintColor", { Title = "Colour", Default = Color3.fromRGB(80, 170, 255) })
+
+	local customIcon = custom:AddDropdown("PrintIcon", { Title = "Icon", Values = iconNames, Default = "info" })
+	local customColor = custom:AddColorPicker("PrintColor", { Title = "Colour", Default = Color3.fromRGB(80, 170, 255) })
+
 	custom:AddButton({
 		Title = "Send",
 		Style = "Primary",
 		Callback = function()
-			local heading = title.Value ~= "" and title.Value or "My message"
-			cconsole.custom(text.Value == "", heading, text.Value, nil, nil, nil, true, color.Value, cconsole.enum.icons[icon.Value], nil, "Copy", true)
+			local title = customTitle.Value ~= "" and customTitle.Value or "My message"
+			local text = customText.Value
+			cconsole.custom(text == "", title, text, nil, nil, nil, true, customColor.Value, cconsole.enum.icons[customIcon.Value], nil, "Copy", true)
 			cconsole.open()
 		end,
 	})
+end
 
-	local tests = Console:AddSection("Error tests", { Opened = false })
-	tests:AddButton({ Title = "Erroring button", Callback = function() error("test error from button") end })
-	tests:AddToggle("ErrorToggle", {
+do
+	local Tests = Window:AddTab({ Title = "Tests" })
+
+	Tests:AddButton({
+		Title = "Erroring button",
+		Description = "Press me to test the callback error report",
+		Callback = function()
+			error("test error from button")
+		end,
+	})
+
+	Tests:AddToggle("ErrorToggle", {
 		Title = "Erroring toggle",
-		Callback = function(on) error("test error from toggle: " .. tostring(on)) end,
-	})
-	tests:AddToggle("EmptyDependency", { Title = "Empty dependency", Default = true }):AddSubOptions()
-
-	Console:AddSection("Empty section")
-end
-
-
-local function buildConfigs(Window, Home)
-
-	local Configs = Window:AddSettingsTab({ Title = "Configs" })
-
-	UbunLuaU:AddTheme("Midnight", { Accent = Color3.fromRGB(90, 130, 255), Background = Color3.fromRGB(18, 20, 30) })
-	UbunLuaU:AddFont("Pixel", Enum.Font.Arcade)
-	UbunLuaU:OnThemeChanged(function() print("theme", UbunLuaU.ThemeName) end)
-	UbunLuaU:OnFontChanged(function() print("font", UbunLuaU.FontName) end)
-	UbunLuaU:OnUnload(printer("unloaded"))
-
-	local function report(success, message)
-		notify("Config", success and "Done." or tostring(message), success and "Success" or "Error")
-	end
-	local files = Configs:AddSection("Config API from code", { Opened = false })
-	row(files,
-		{ "Save", function() report(UbunLuaU:SaveConfig("example")) end },
-		{ "Load", function() report(UbunLuaU:LoadConfig("example")) end },
-		{ "Delete", function() report(UbunLuaU:DeleteConfig("example")) end })
-	row(files,
-		{ "Autoload", function() report(UbunLuaU:SetAutoload("example")) end },
-		{ "List", function() print(table.concat(UbunLuaU:ListConfigs(), ", "), UbunLuaU:GetAutoload()) end },
-		{ "Support", function()
-			for name, supported in UbunLuaU:GetSupport() do
-				print(name, supported)
-			end
-		end })
-
-	local look = Configs:AddSection("Appearance API from code", { Opened = false })
-	row(look,
-		{ "Midnight", function() UbunLuaU:SetTheme("Midnight") end },
-		{ "Light", function() UbunLuaU:SetTheme("Ubuntu Light") end },
-		{ "Dark", function() UbunLuaU:SetTheme("Ubuntu Dark") end })
-	row(look,
-		{ "Pixel font", function() UbunLuaU:SetFont("Pixel") end },
-		{ "Bold", function() UbunLuaU:SetFontWeight("Bold") end },
-		{ "Big text", function() UbunLuaU:SetTextScale(1.2) end })
-	row(look,
-		{ "Round", function() UbunLuaU:SetRoundness(1.6) end },
-		{ "Navy", function() UbunLuaU:SetColor("Background", Color3.fromRGB(18, 22, 34)) end },
-		{ "Reset colours", function() UbunLuaU:ResetColors() end })
-	row(look,
-		{ "See-through", function() UbunLuaU:SetTransparent(true) UbunLuaU:SetTransparency(0.5) end },
-		{ "Animations", function() UbunLuaU:SetAnimations(not UbunLuaU.Animations) end },
-		{ "Invert", function() UbunLuaU:SetRightToLeft(not UbunLuaU.RightToLeft) end })
-
-	local window = Configs:AddSection("Window API from code", { Opened = false })
-	row(window,
-		{ "Minimize", function() Window:Minimize() end },
-		{ "Maximize", function() Window:Maximize() end },
-		{ "Sidebar", function() Window:SetSidebarCollapsed(not Window.SidebarCollapsed) end })
-	row(window,
-		{ "macOS", function() Window:SetControlStyle("macOS") end },
-		{ "Ubuntu", function() Window:SetControlStyle("Ubuntu") end },
-		{ "Notify bottom", function() UbunLuaU:SetNotificationPosition("Bottom") end })
-	row(window,
-		{ "Scale 80%", function() Window:SetScale(0.8) end },
-		{ "Scale 100%", function() Window:SetScale(1) end },
-		{ "Resize", function() Window:SetSize(Vector2.new(560, 400)) end })
-	row(window,
-		{ "Retitle", function() Window:SetTitle("My Hub") Window:SetSubTitle("v1.0") end },
-		{ "Use F4", function() Window:SetToggleKey(Enum.KeyCode.F4) end },
-		{ "Search", function() Window:SetSearchOpen(not Window.SearchOpen) end },
-		{ "Home", function() Window:SelectTab(Home) end })
-end
-
-
-local ok, err = xpcall(function()
-	UbunLuaU = loadstring(game:HttpGet(SOURCE))()
-
-	local Window = UbunLuaU:CreateWindow({
-		Title = "Ubun-LuaU",
-		SubTitle = "showcase",
-		Size = UDim2.fromOffset(620, 460),
-		Theme = "Ubuntu Dark",
-		Font = "Ubuntu",
-		Transparent = false,
-		Transparency = 0.25,
-		TextScale = 1,
-		Roundness = 1,
-		PlayerInfo = true,
-		NotificationPosition = "Top",
-		ToggleKey = Enum.KeyCode.RightControl,
-		UnloadOnClose = true,
-		AnimationSpeed = 0.75,
-		Folder = "Ubun-LuaU-Example",
+		Description = "Errors every time you flip it",
+		Callback = function(on)
+			error("test error from toggle: " .. tostring(on))
+		end,
 	})
 
-	local Home = buildHome(Window)
-	buildElements(Window)
-	buildConsole(Window)
-	buildConfigs(Window, Home)
+	Tests:AddToggle("EmptyDependency", {
+		Title = "Empty dependency",
+		Description = "Turn off and on to show or hide its empty options",
+		Default = true,
+	}):AddSubOptions()
 
-	UbunLuaU:LoadAutoload()
-	notify("Ubun-LuaU loaded", "Right Ctrl hides the window.")
-end, function(problem)
-	local trace = debug.traceback(tostring(problem), 2)
+	Tests:AddSection("Empty section")
+
+	Window:AddTab({ Title = "Empty" })
+end
+
+Window:AddSettingsTab()
+UbunLuaU:LoadAutoload()
+
+UbunLuaU:Notify({ Title = "Ubun-LuaU loaded", Content = "Press Right Ctrl or the minimize button to hide the window. Open UI at the top brings it back.", Duration = 5 })
+
+end, function(e)
+	local trace = debug.traceback(tostring(e), 2)
 	if UbunLuaU and UbunLuaU.cconsole then
-		UbunLuaU.cconsole.reportError(problem, trace)
+		UbunLuaU.cconsole.reportError(e, trace)
 	end
 	return trace
 end)
 
-if not ok then
+if ok then
+	print("[Ubun-LuaU] showcase loaded")
+else
 	warn("[Ubun-LuaU] failed to load:\n" .. tostring(err))
 	pcall(function()
-		game:GetService("StarterGui"):SetCore("SendNotification", { Title = "Ubun-LuaU failed", Text = tostring(err):sub(1, 200), Duration = 30 })
+		game:GetService("StarterGui"):SetCore("SendNotification", {
+			Title = "Ubun-LuaU failed",
+			Text = tostring(err):sub(1, 200),
+			Duration = 30,
+		})
 	end)
 end
