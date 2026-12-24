@@ -6782,17 +6782,17 @@ do
 
 		local lens = Create("Frame", {
 			Name = "Selection",
-			Position = fromOffset(8, 6),
-			Size = udim2(1, -16, 0, TAB_HEIGHT),
+			Position = fromOffset(11, 15),
+			Size = fromOffset(3, 16),
 			ZIndex = 2,
 			Visible = false,
 			Parent = sidebar,
 		})
-		Corner(lens, 6)
+		Corner(lens, 2)
 		Bind(lens, { BackgroundColor3 = "Accent" })
 		tabList:GetPropertyChangedSignal("CanvasPosition"):Connect(function()
 			if window._lensIndex then
-				Set(lens, { Position = fromOffset(8, window:_LensY(window._lensIndex)) })
+				Set(lens, { Position = fromOffset(11, window:_LensY(window._lensIndex)) })
 			end
 		end)
 
@@ -7725,7 +7725,7 @@ function Window:SetSearchOpen(open)
 	Tween(self._searchFrame, { Position = fromOffset(8, self.SearchOpen and 8 or -38) }, 0.3)
 	Tween(self.TabList, { Position = fromOffset(0, self._listTop), Size = udim2(1, 0, 1, -(self._listTop + footer)) }, 0.3)
 	if self._lensIndex then
-		Tween(self._lens, { Position = fromOffset(8, self:_LensY(self._lensIndex)) }, 0.3)
+		Tween(self._lens, { Position = fromOffset(11, self:_LensY(self._lensIndex)) }, 0.3)
 	end
 	if self.SearchOpen then
 		self.SearchBox:CaptureFocus()
@@ -7796,7 +7796,7 @@ function Window:AddTab(config, icon)
 	Corner(button, 6)
 	Bind(button, { BackgroundColor3 = "TabHover" })
 	local function color()
-		return tab.Selected and Theme.AccentText or Theme.Text
+		return Theme.Text
 	end
 
 	local textX = 14
@@ -7865,7 +7865,7 @@ function Window:AddTab(config, icon)
 end
 
 function Window:_LensY(index)
-	return self._listTop + 6 + (index - 1) * (TAB_HEIGHT + TAB_GAP) - self.TabList.CanvasPosition.Y
+	return self._listTop + 6 + (TAB_HEIGHT - 16) / 2 + (index - 1) * (TAB_HEIGHT + TAB_GAP) - self.TabList.CanvasPosition.Y
 end
 
 function Window:_MoveLens(index: number, instant: boolean?)
@@ -7873,19 +7873,19 @@ function Window:_MoveLens(index: number, instant: boolean?)
 	self._lensToken = (self._lensToken or 0) + 1
 	local token = self._lensToken
 	local lens = self._lens
-	local full = udim2(1, -16, 0, TAB_HEIGHT)
+	local full = fromOffset(3, 16)
 	local target = self:_LensY(index)
 	if instant or not UbunLuaU.Animations then
-		Set(lens, { Position = fromOffset(8, target), Size = full })
+		Set(lens, { Position = fromOffset(11, target), Size = full })
 		return
 	end
 	local current = lens.Position.Y.Offset
 	local top = min(current, target)
-	local bottom = max(current + lens.Size.Y.Offset, target + TAB_HEIGHT)
-	local _, time = Tween(lens, { Position = fromOffset(8, top), Size = udim2(1, -16, 0, bottom - top) }, 0.14)
+	local bottom = max(current + lens.Size.Y.Offset, target + 16)
+	local _, time = Tween(lens, { Position = fromOffset(11, top), Size = fromOffset(3, bottom - top) }, 0.14)
 	delay(time * 0.8, function()
 		if token == self._lensToken and not self.Destroyed then
-			Tween(lens, { Position = fromOffset(8, self:_LensY(index)), Size = full }, 0.24)
+			Tween(lens, { Position = fromOffset(11, self:_LensY(index)), Size = full }, 0.24)
 		end
 	end)
 end
