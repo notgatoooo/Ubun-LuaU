@@ -2753,7 +2753,7 @@ local function Card(container, opts: ElementOptions, kind: string, clickable: bo
 		LayoutOrder = NextOrder(container),
 		Parent = container.Holder,
 	})
-	Corner(frame, boxed and 8 or 12)
+	Corner(frame, (boxed or container.Owner) and 8 or 12)
 	element.Stroke = Stroke(frame, function()
 		if element.Style == "Primary" then
 			return Theme.Accent
@@ -3084,9 +3084,9 @@ end
 
 local Container = {}
 
-function Container._Chickens(holder)
+function Container._Chickens(holder, height: number?)
 	local label = Text(holder, "Nobody here but us chickens!", 13, "Regular", "SubText", {
-		Size = udim2(1, 0, 0, 36),
+		Size = udim2(1, 0, 0, height or 44),
 		TextWrapped = true,
 		TextXAlignment = XALIGN.Center,
 		LayoutOrder = 2147483647,
@@ -3125,6 +3125,8 @@ function Container._Chickens(holder)
 			label.Visible = shown == 0
 		end
 	end)
+
+	return label
 end
 
 function Container:AddButton(a, b)
@@ -3151,7 +3153,7 @@ function Container:AddButton(a, b)
 		AutomaticSize = AUTO.Y,
 		Parent = body,
 	})
-	Padding(list, 1, 10, 8, 32)
+	Padding(list, 1, 14, 12, 32)
 	List(list, 2)
 	element.Body, element.SubList = body, list
 	element:_SetIcon("ChevronRight")
@@ -3199,7 +3201,7 @@ function Button:_Layout(instant)
 	local count = #self.SubButtons
 	local rows = count * 30 + max(count - 1, 0) * 2
 	self._guide.Size = fromOffset(1, max(rows - 15, 0))
-	local height = (self.Expanded and count > 0) and (rows + 8) or 0
+	local height = (self.Expanded and count > 0) and (rows + 13) or 0
 	Tween(self.Body, { Size = udim2(1, 0, 0, height) }, instant and 0 or 0.35)
 end
 
@@ -3338,12 +3340,12 @@ function Container:AddButtonGroup(opts)
 	local holder = Create("Frame", {
 		Name = "ButtonGroup",
 		BackgroundTransparency = 1,
-		Size = udim2(1, 0, 0, (opts.Height or 34) + (self.Boxed and 20 or 0)),
+		Size = udim2(1, 0, 0, (opts.Height or 34) + (self.Boxed and 24 or 0)),
 		LayoutOrder = NextOrder(self),
 		Parent = self.Holder,
 	})
 	if self.Boxed then
-		Padding(holder, 10, 12, 10, 12)
+		Padding(holder, 12, 14, 12, 14)
 	end
 	List(holder, gap, Enum.FillDirection.Horizontal)
 	local group = { Frame = holder, Buttons = {} }
@@ -3568,12 +3570,9 @@ function Toggle:AddSubOptions()
 		Parent = self.Stack,
 	})
 	local inner = Create("Frame", { Name = "Inner", BackgroundTransparency = 1, Size = udim2(1, 0, 0, 0), AutomaticSize = AUTO.Y, Parent = body })
-	Padding(inner, 1, 10, 10, 26)
-	local rule = Create("Frame", { Name = "Rule", Position = fromOffset(14, 0), Size = udim2(0, 2, 1, -10), Parent = inner })
-	Corner(rule, PILL)
-	Bind(rule, { BackgroundColor3 = "Divider" })
+	Padding(inner, 0, 12, 12, 12)
 	local list = Create("Frame", { Name = "List", BackgroundTransparency = 1, Size = udim2(1, 0, 0, 0), AutomaticSize = AUTO.Y, Parent = inner })
-	List(list, 6)
+	List(list, 8)
 	self.SubOptions = setmetatable({
 		Window = self.Window,
 		Tab = self.Tab,
@@ -3582,7 +3581,7 @@ function Toggle:AddSubOptions()
 		Owner = self,
 		_cards = {},
 	}, { __index = Container })
-	Container._Chickens(list)
+	Container._Chickens(list, 28)
 	self._subBody, self._subInner, self._subToken = body, inner, 0
 	Adopt(body)
 	return self.SubOptions
@@ -3679,7 +3678,7 @@ function Container:AddSlider(a, b)
 		LayoutOrder = 2,
 		Parent = element.Stack,
 	})
-	Padding(rail, 0, 16, 8, 16)
+	Padding(rail, 0, 14, 10, 14)
 	local track = Create("Frame", {
 		Name = "Track",
 		AnchorPoint = vector2(0, 0.5),
@@ -3938,7 +3937,7 @@ do
 			Parent = element.Stack,
 		})
 		local inner = Create("Frame", { Name = "Inner", BackgroundTransparency = 1, Size = fromScale(1, 1), Parent = body })
-		Padding(inner, 2, 10, 8, 10)
+		Padding(inner, 2, 14, 12, 14)
 
 		local top = 0
 		if element.Searchable then
@@ -4259,7 +4258,7 @@ do
 		local count = self._count or #self.Rows
 		local listHeight = count > 0 and min(count * 30 + (count - 1) * 2, self.MaxHeight) or 30
 		self._list.Size = udim2(1, 0, 0, listHeight)
-		Tween(self._body, { Size = udim2(1, 0, 0, self.Opened and (self._top + listHeight + 10) or 0) }, time or 0.35)
+		Tween(self._body, { Size = udim2(1, 0, 0, self.Opened and (self._top + listHeight + 14) or 0) }, time or 0.35)
 	end
 
 	function Dropdown:SetOpen(state)
@@ -5686,9 +5685,9 @@ function Container:AddLabel(text, opts)
 		Parent = self.Holder,
 	})
 	if self.Boxed then
-		Padding(frame, 11, 14, 11, 14)
+		Padding(frame, 12, 14, 12, 14)
 	else
-		Padding(frame, 2, 4, 2, 4)
+		Padding(frame, 2, 6, 2, 6)
 	end
 	local label = Text(frame, text or "", opts.TextSize or 13, opts.Weight or "Regular", opts.Color or "SubText", {
 		Size = udim2(1, 0, 0, 16),
@@ -5908,7 +5907,7 @@ do
 			LayoutOrder = 2,
 			Parent = element.Stack,
 		})
-		Padding(box, top, 12, 12, 12)
+		Padding(box, top, 14, 12, 14)
 		local view = Create("ViewportFrame", {
 			Name = "View",
 			Size = fromScale(1, 1),
@@ -6029,7 +6028,7 @@ do
 			LayoutOrder = 2,
 			Parent = element.Stack,
 		})
-		Padding(box, top, 12, 12, 12)
+		Padding(box, top, 14, 12, 14)
 		element._image = Create("ImageLabel", {
 			Name = "Image",
 			Size = fromScale(1, 1),
@@ -6241,7 +6240,7 @@ do
 			LayoutOrder = 2,
 			Parent = element.Stack,
 		})
-		Padding(box, 0, 12, 12, 12)
+		Padding(box, 0, 14, 12, 14)
 		local inner = Create("Frame", { Name = "Block", Size = udim2(1, 0, 0, 0), AutomaticSize = AUTO.Y, Parent = box })
 		Corner(inner, 8)
 		Stroke(inner, "InputBorder")
@@ -6329,7 +6328,7 @@ function Tab:AddSection(title, opts)
 		LayoutOrder = NextOrder(self),
 		Parent = self.Holder,
 	})
-	Padding(frame, self._order > 1 and 14 or 2, 0, 0, 0)
+	Padding(frame, self._order > 1 and 8 or 0, 0, 0, 0)
 	List(frame, 6)
 	local header = Create("TextButton", {
 		Name = "Header",
@@ -6404,7 +6403,7 @@ function Tab:AddSection(title, opts)
 		end)
 		List(inner, 0)
 	else
-		List(inner, 6)
+		List(inner, 8)
 	end
 
 	Container._Chickens(inner)
@@ -7979,10 +7978,15 @@ function Window:AddTab(config, icon)
 		Parent = self.Pages,
 	})
 	Bind(page, { ScrollBarImageColor3 = "SubText" })
-	Padding(page, 14, 18, 18, 18)
-	List(page, 7)
+	Padding(page, 16, 16, 16, 16)
+	List(page, 8)
 	tab.Button, tab.Page, tab.Holder = button, page, page
-	Container._Chickens(page)
+	local label = Container._Chickens(page)
+	local function Centre()
+		label.Size = udim2(1, 0, 0, max(floor(page.AbsoluteSize.Y / self:GetScale()) - 32, 44))
+	end
+	page:GetPropertyChangedSignal("AbsoluteSize"):Connect(Centre)
+	defer(Centre)
 
 	Hover(button, function()
 		tab.Hovered = true
@@ -8226,7 +8230,7 @@ function Window:Dialog(config)
 		LayoutOrder = 1,
 		Parent = card,
 	})
-	Padding(message, 22, 22, 20, 22)
+	Padding(message, 20, 20, 20, 20)
 	List(message, 8, nil, Enum.HorizontalAlignment.Center)
 	Text(message, config.Title or "Dialog", 16, "Bold", "Text", {
 		Size = udim2(1, 0, 0, 20),
