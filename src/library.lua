@@ -1464,11 +1464,7 @@ do
 		local goal = {}
 		for prop, key in entry do
 			local value = Resolve(key)
-			if duration == 0 then
-				if value ~= nil and instance[prop] ~= value then
-					instance[prop] = value
-				end
-			elseif Tweenable[typeof(value)] then
+			if Tweenable[typeof(value)] then
 				goal[prop] = value
 			elseif value ~= nil then
 				instance[prop] = value
@@ -1501,12 +1497,31 @@ local function ApplyAlpha()
 	end
 end
 
-local function ApplyTheme()
+local function OnScreen(gui, seen)
+	local known = seen[gui]
+	if known ~= nil then
+		return known
+	end
+	local result
+	if gui:IsA("LayerCollector") then
+		result = gui.Enabled
+	elseif gui:IsA("GuiObject") and not gui.Visible then
+		result = false
+	else
+		local parent = gui.Parent
+		result = parent ~= nil and OnScreen(parent, seen)
+	end
+	seen[gui] = result
+	return result
+end
+
+local function ApplyTheme(animate)
+	local seen = {}
 	for instance in ThemeRegistry do
 		if instance.Parent == nil then
 			ThemeRegistry[instance] = nil
 		else
-			local ok, err = pcall(Refresh, instance, 0)
+			local ok, err = pcall(Refresh, instance, animate and OnScreen(instance, seen) and 0.3 or 0)
 			if not ok then
 				warn("[Ubun-LuaU] Theme error: " .. tostring(err))
 			end
@@ -1528,7 +1543,7 @@ do
 		applyQueued = true
 		defer(function()
 			applyQueued = false
-			ApplyTheme()
+			ApplyTheme(false)
 		end)
 	end
 end
@@ -3250,20 +3265,6 @@ local function Interactive(element, onClick)
 	end)
 end
 
-function Element:_Reveal(body, open, size, duration)
-	if open then
-		body.Visible = true
-	end
-	local _, time = Tween(body, { Size = size }, duration)
-	if not open then
-		delay(time, function()
-			if body.Size.Y.Offset == 0 then
-				body.Visible = false
-			end
-		end)
-	end
-end
-
 function Element:SetTitle(text)
 	self.Title = text
 	self.TitleLabel.Text = text
@@ -4197,7 +4198,6 @@ do
 			search = #element.Values > 7
 		end
 		element.Searchable = search == true
-		element.PlayerList = playerMode
 
 		local default = opts.Default
 		if opts.Value ~= nil then
@@ -4349,7 +4349,6 @@ do
 			Visible = false,
 		})
 		element._list, element._body, element._top = list, body, top
-		body.Visible = false
 
 		Interactive(element, function()
 			element:SetOpen(not element.Opened)
@@ -4382,9 +4381,6 @@ do
 		opts.Players = true
 		opts.OptionText = opts.OptionText or function(name)
 			local player = PlayerByName[name]
-			if UbunLuaU.Anonymous and player == LocalPlayer then
-				return "Player"
-			end
 			local display = player and player.DisplayName
 			if display and display ~= name then
 				return display .. "  @" .. name
@@ -4394,9 +4390,6 @@ do
 		if opts.Avatars ~= false then
 			opts.OptionImage = opts.OptionImage or function(name)
 				local player = PlayerByName[name]
-				if UbunLuaU.Anonymous and player == LocalPlayer then
-					return UbunLuaU.AnonymousImage
-				end
 				return player and player.UserId and ("rbxthumb://type=AvatarHeadShot&id=" .. player.UserId .. "&w=48&h=48")
 			end
 		end
@@ -4584,7 +4577,7 @@ do
 		local count = self._count or #self.Rows
 		local listHeight = count > 0 and min(count * 30 + (count - 1) * 2, self.MaxHeight) or 30
 		self._list.Size = udim2(1, 0, 0, listHeight)
-		self:_Reveal(self._body, self.Opened, udim2(1, 0, 0, self.Opened and (self._top + listHeight + 14) or 0), time or 0.35)
+		Tween(self._body, { Size = udim2(1, 0, 0, self.Opened and (self._top + listHeight + 14) or 0) }, time or 0.35)
 	end
 
 	function Dropdown:SetOpen(state)
@@ -5399,7 +5392,6 @@ do
 		end
 
 		element._height = y + 13
-		body.Visible = false
 		element._body = body
 		element._ui = {
 			Swatch = swatch, SV = sv, SVCursor = svCursor, HueCursor = hueCursor, Alpha = alpha, AlphaCursor = alphaCursor,
@@ -5591,7 +5583,7 @@ do
 
 	function ColorPicker:SetOpen(state)
 		self.Opened = state and true or false
-		self:_Reveal(self._body, self.Opened, udim2(1, 0, 0, self.Opened and self._height or 0), 0.35)
+		Tween(self._body, { Size = udim2(1, 0, 0, self.Opened and self._height or 0) }, 0.35)
 		Refresh(self._swatchStroke, 0.2)
 		return self
 	end
@@ -6178,8 +6170,6 @@ do
 		opts = opts or {}
 		local element = setmetatable(Card(self, opts, "Greeting", false), Greeting)
 		element.Name = opts.Name or LocalPlayer.DisplayName
-		element.OwnName = opts.Name == nil
-		element.OwnAvatar = opts.UserId == nil or opts.UserId == LocalPlayer.UserId
 		element.Greeting = opts.Greeting
 		element.Static = opts.Description
 		local size = opts.AvatarSize or 44
@@ -6193,7 +6183,6 @@ do
 		Bind(avatar, { BackgroundColor3 = "Input" })
 		Stroke(avatar, "Accent").Thickness = 2
 		element.Avatar = avatar
-		element.UserId = opts.UserId
 		Set(element.Labels, { Position = fromOffset(size + 12, max(floor((size - 36) / 2), 0)) })
 		element.Labels.Size = udim2(1, -(size + 12), 0, 0)
 		SetTextSize(element.TitleLabel, 17)
@@ -6211,12 +6200,9 @@ do
 
 	function Greeting:Refresh(date)
 		local now = type(date) == "table" and date or os.date("*t")
-		local shownName = (UbunLuaU.Anonymous and self.OwnName) and "Player" or self.Name
-		self.Avatar.Image = (UbunLuaU.Anonymous and self.OwnAvatar) and UbunLuaU.AnonymousImage
-			or UbunLuaU:_Headshot(self.UserId)
-		local title, line = GreetingText(shownName, now)
+		local title, line = GreetingText(self.Name, now)
 		if self.Greeting then
-			local ok, customTitle, customLine = xpcall(self.Greeting, Trap, shownName, now)
+			local ok, customTitle, customLine = xpcall(self.Greeting, Trap, self.Name, now)
 			if not ok then
 				spawn(Report, self, customTitle)
 			elseif customTitle then
@@ -6231,7 +6217,6 @@ do
 
 	function Greeting:SetName(name)
 		self.Name = name
-		self.OwnName = false
 		return self:Refresh()
 	end
 end
@@ -6753,7 +6738,6 @@ function Tab:AddSection(title, opts)
 		Size = udim2(1, 0, 0, 0),
 		AutomaticSize = section.Opened and AUTO.Y or AUTO.None,
 		ClipsDescendants = true,
-		Visible = section.Opened,
 		LayoutOrder = 3,
 		Parent = frame,
 	})
@@ -6823,7 +6807,6 @@ function Section:SetOpened(state)
 	local height = floor(self.Holder.AbsoluteSize.Y / self.Window:GetScale() + 0.5) + 2
 	content.AutomaticSize = AUTO.None
 	if state then
-		content.Visible = true
 		content.Size = udim2(1, 0, 0, 0)
 		local _, time = Tween(content, { Size = udim2(1, 0, 0, height) }, 0.35)
 		delay(time, function()
@@ -6834,12 +6817,7 @@ function Section:SetOpened(state)
 		end)
 	else
 		content.Size = udim2(1, 0, 0, height)
-		local _, time = Tween(content, { Size = udim2(1, 0, 0, 0) }, 0.3)
-		delay(time, function()
-			if token == self._token then
-				content.Visible = false
-			end
-		end)
+		Tween(content, { Size = udim2(1, 0, 0, 0) }, 0.3)
 	end
 	if self._chevron then
 		Tween(self._chevron, { Rotation = state and 0 or -90 }, 0.3)
@@ -7060,6 +7038,23 @@ do
 		})
 		local scale = Create("UIScale", { Parent = holder })
 		local body = Create("Frame", { Name = "Body", BackgroundTransparency = 1, Size = fromScale(1, 1), Parent = holder })
+		local fade = Create("CanvasGroup", {
+			Name = "Fade",
+			BackgroundTransparency = 1,
+			AnchorPoint = vector2(0.5, 0.5),
+			Position = fromScale(0.5, 0.5),
+			Size = udim2(1, 48, 1, 48),
+			Visible = false,
+			Parent = holder,
+		})
+		local slot = Create("Frame", {
+			Name = "Slot",
+			BackgroundTransparency = 1,
+			Position = fromOffset(24, 24),
+			Size = udim2(1, -48, 1, -48),
+			Parent = fade,
+		})
+		window._fade, window._slot, window._progress = fade, slot, 0
 		local shadow = Create("ImageLabel", {
 			Name = "Shadow",
 			AnchorPoint = vector2(0.5, 0.5),
@@ -7242,7 +7237,7 @@ do
 			Name = "PageTitle",
 			AnchorPoint = vector2(0.5, 0.5),
 			Position = fromScale(0.5, 0.5),
-			Size = udim2(1, -((controlsWidth + hit + gap) * 2 + 4), 0, 20),
+			Size = udim2(1, -(controlsWidth * 2 + 16), 0, 20),
 			TextXAlignment = XALIGN.Center,
 			TextTruncate = Enum.TextTruncate.AtEnd,
 			ZIndex = 3,
@@ -7294,7 +7289,7 @@ do
 			searchButton.Visible = false
 		end
 
-		local footerHeight = 56
+		local footerHeight = config.PlayerInfo ~= false and 56 or 0
 		local tabList = Create("ScrollingFrame", {
 			Name = "Tabs",
 			BackgroundTransparency = 1,
@@ -7325,7 +7320,7 @@ do
 			end
 		end)
 
-		do
+		if footerHeight > 0 then
 			local footer = Create("Frame", {
 				Name = "Player",
 				BackgroundTransparency = 1,
@@ -7366,7 +7361,6 @@ do
 			})
 			window.PlayerCard = footer
 			window._playerLabels = { displayName, userName }
-			window._playerAvatar = avatar
 		end
 
 		local content = Create("Frame", {
@@ -7378,6 +7372,11 @@ do
 			Parent = main,
 		})
 		local pages = Create("Frame", { Name = "Pages", BackgroundTransparency = 1, ClipsDescendants = true, Size = fromScale(1, 1), ZIndex = 2, Parent = content })
+		window._groups = {
+			Create("CanvasGroup", { Name = "Transition", BackgroundTransparency = 1, Size = fromScale(1, 1), ZIndex = 2, Visible = false, Parent = pages }),
+			Create("CanvasGroup", { Name = "Transition", BackgroundTransparency = 1, Size = fromScale(1, 1), ZIndex = 2, Visible = false, Parent = pages }),
+		}
+
 		local handles = {}
 		local outside, inside = IsMobile and 14 or 6, IsMobile and 10 or 4
 		local thick, corner = outside + inside, IsMobile and 30 or 18
@@ -7413,7 +7412,7 @@ do
 			Name = "PageTitleOut",
 			AnchorPoint = vector2(0.5, 0.5),
 			Position = fromScale(0.5, 0.5),
-			Size = udim2(1, -((controlsWidth + hit + gap) * 2 + 4), 0, 20),
+			Size = udim2(1, -(controlsWidth * 2 + 16), 0, 20),
 			TextXAlignment = XALIGN.Center,
 			TextTruncate = Enum.TextTruncate.AtEnd,
 			Visible = false,
@@ -7437,7 +7436,7 @@ do
 					return
 				end
 			end
-			for _, area in ipairs({ controls, lights, searchButton, menuButton, window._libraryButton }) do
+			for _, area in ipairs({ controls, lights, searchButton, menuButton }) do
 				local p, s = area.AbsolutePosition, area.AbsoluteSize
 				if area.Visible and point.X >= p.X and point.X <= p.X + s.X and point.Y >= p.Y and point.Y <= p.Y + s.Y then
 					return
@@ -7469,7 +7468,7 @@ do
 						local size = holder.AbsoluteSize
 						local ratio = clamp((start.X - holder.AbsolutePosition.X) / max(size.X, 1), 0, 1)
 						local grab = start.Y - holder.AbsolutePosition.Y
-						window:Maximize(false)
+						window:Maximize(false, true)
 						local restored = window.Size * window.BaseScale
 						origin = start - gui.AbsolutePosition + vector2((0.5 - ratio) * restored.X, restored.Y / 2 - grab)
 						before = window._home
@@ -7501,10 +7500,7 @@ do
 				local startSize = window.Size
 				local origin = holder.AbsolutePosition - gui.AbsolutePosition + holder.AbsoluteSize / 2
 				window._resizing = handle.Kind
-				local latest
-				local function apply()
-					Pulse.Remove(apply)
-					local position = latest
+				BeginDrag(input, function(position)
 					local factor = window:GetScale()
 					local delta = vector2(position.X, position.Y) - start
 					local view = gui.AbsoluteSize
@@ -7519,14 +7515,7 @@ do
 					holder.Size = fromOffset(width, height)
 					window.Size = vector2(width, height)
 					window._home = holder.Position
-				end
-				BeginDrag(input, function(position)
-					latest = position
-					Pulse.Add(apply)
 				end, function()
-					if Pulse.Jobs[apply] then
-						apply()
-					end
 					window._resizing = nil
 				end)
 			end)
@@ -7564,19 +7553,6 @@ do
 		Adopt(window.Body)
 		Adopt(window.ToggleButton)
 		insert(self.Windows, window)
-
-		window._controlWidths = { Ubuntu = hit * 3 + gap * 2, macOS = lightHit * 3 }
-		local libraryButton = HeaderButton(rightZone, "LibraryButton", "rbxthumb://type=Asset&id=11932591062&w=150&h=150", 1, udim2(1, -10, 0.5, 0))
-		libraryButton.Size = fromOffset(hit, hit)
-		Hide.Find(libraryButton, "Icon").Size = fromOffset(14, 14)
-		window._libraryButton = libraryButton
-		window:_PlaceLibraryButton(0)
-		Adopt(libraryButton)
-		window:_BuildLibrarySettings(config.PlayerInfo ~= false)
-		libraryButton.Activated:Connect(function()
-			window:ToggleLibrarySettings()
-		end)
-		window:_RenderPlayer()
 		window:_UpdateScale()
 		local inverted = config.RightToLeft
 		if inverted == nil then
@@ -7791,8 +7767,8 @@ function Window:_UpdateScale()
 		self.Size = self:_MaximizedSize()
 		self.Holder.Size = fromOffset(self.Size.X, self.Size.Y)
 	end
-	if self.UIScale.Scale ~= self.BaseScale then
-		self.UIScale.Scale = self.BaseScale
+	if self.Visible and not self._fadeJob then
+		Tween(self.UIScale, { Scale = self.BaseScale }, 0.3)
 	end
 end
 
@@ -7803,31 +7779,87 @@ function Window:SetScale(value: number)
 	return self
 end
 
-function Window:Show()
-	if self.Destroyed then
-		return self
-	end
-	if not self.Visible then
-		self.Visible = true
-		Set(self.Holder, { Position = self._home + fromOffset(0, 14) })
-		self.Holder.Visible = true
-		Tween(self.Holder, { Position = self._home }, 0.15)
-	else
-		self.Holder.Position = self._home
-	end
-	self:_UpdateToggleButton()
-	return self
-end
+do
+	local SHRUNK = 0.7
 
-function Window:Hide()
-	if self.Destroyed or not self.Visible then
+	local function Stop(window)
+		if window._fadeJob then
+			Pulse.Remove(window._fadeJob)
+			window._fadeJob = nil
+		end
+	end
+
+	local function Settle(window)
+		Stop(window)
+		if window.Body.Parent ~= window.Holder then
+			window.Body.Parent = window.Holder
+		end
+		window._fade.Visible = false
+		window._progress = window.Visible and 1 or 0
+		window.Holder.Visible = window.Visible
+		window.UIScale.Scale = window.BaseScale
+	end
+
+	local function Apply(window)
+		local eased = TweenService:GetValue(window._progress, Enum.EasingStyle.Quad, OUT)
+		window._fade.GroupTransparency = 1 - eased
+		window.UIScale.Scale = window.BaseScale * (SHRUNK + (1 - SHRUNK) * eased)
+	end
+
+	local function Fade(window)
+		Stop(window)
+		local goal = window.Visible and 1 or 0
+		if not UbunLuaU.Animations or window._progress == goal then
+			Settle(window)
+			return
+		end
+		window._fade.Visible = true
+		window.Body.Parent = window._slot
+		window.Holder.Visible = true
+		Apply(window)
+		local speed = 4 * max(UbunLuaU.AnimationSpeed, 0.05)
+		local function job(dt: number)
+			local step = min(dt, 1 / 30) * speed
+			window._progress = goal == 1 and min(window._progress + step, 1) or max(window._progress - step, 0)
+			Apply(window)
+			if window._progress == goal then
+				Settle(window)
+			end
+		end
+		window._fadeJob = job
+		Pulse.Add(job)
+	end
+
+	function Window:_CancelFade()
+		Stop(self)
+	end
+
+	function Window:Show()
+		if self.Destroyed then
+			return self
+		end
+		local wasHidden = not self.Visible
+		self.Visible = true
+		self.Holder.Position = self._home
+		if wasHidden then
+			Fade(self)
+		elseif not self._fadeJob then
+			Settle(self)
+		end
+		self:_UpdateToggleButton()
 		return self
 	end
-	self.Visible = false
-	HideTooltip()
-	self.Holder.Visible = false
-	self:_UpdateToggleButton()
-	return self
+
+	function Window:Hide()
+		if self.Destroyed or not self.Visible then
+			return self
+		end
+		self.Visible = false
+		HideTooltip()
+		Fade(self)
+		self:_UpdateToggleButton()
+		return self
+	end
 end
 
 function Window:Toggle()
@@ -7847,7 +7879,7 @@ function Window:Minimize(state: boolean?)
 	return self:Show()
 end
 
-function Window:Maximize(state: boolean?)
+function Window:Maximize(state: boolean?, instant: boolean?)
 	if state == nil then
 		state = not self.Maximized
 	end
@@ -7863,7 +7895,7 @@ function Window:Maximize(state: boolean?)
 	else
 		self.Size, self._home = self._restore.Size, self._restore.Position
 	end
-	Set(self.Holder, { Size = fromOffset(self.Size.X, self.Size.Y), Position = self._home })
+	Tween(self.Holder, { Size = fromOffset(self.Size.X, self.Size.Y), Position = self._home }, instant and 0 or 0.35)
 	for _, handle in ipairs(self._handles) do
 		handle.Object.Visible = self.Resizable and not state
 	end
@@ -7910,9 +7942,6 @@ function Window:SetControlStyle(style)
 	local name = mac and "macOS" or "Ubuntu"
 	local previous = self.ControlStyle
 	self.ControlStyle = name
-	if self._libraryButton then
-		self:_PlaceLibraryButton(0.25)
-	end
 	local round, lights = self._controls.Ubuntu, self._controls.macOS
 	if previous == name then
 		SettingsChanged()
@@ -8001,7 +8030,7 @@ function Window:SetSize(size)
 		self:Maximize(false)
 	end
 	self.Size = ToVector2(size, self.Size)
-	Set(self.Holder, { Size = fromOffset(self.Size.X, self.Size.Y) })
+	Tween(self.Holder, { Size = fromOffset(self.Size.X, self.Size.Y) }, 0.35)
 	return self
 end
 
@@ -8027,7 +8056,7 @@ function Window:SetSearchOpen(open)
 	end
 	self.SearchOpen = open and true or false
 	self._listTop = self.SearchOpen and 44 or 0
-	local footer = self.PlayerCard.Visible and 56 or 0
+	local footer = self.PlayerCard and 56 or 0
 	Tween(self._searchFrame, { Position = fromOffset(8, self.SearchOpen and 8 or -38) }, 0.3)
 	Tween(self.TabList, { Position = fromOffset(0, self._listTop), Size = udim2(1, 0, 1, -(self._listTop + footer)) }, 0.3)
 	if self._lensIndex then
@@ -8046,7 +8075,7 @@ function Window:SetSidebarCollapsed(collapsed)
 	if self.SidebarCollapsed and self.SearchOpen then
 		self:SetSearchOpen(false)
 	end
-	local width, zones, time = self.SidebarCollapsed and 52 or self.TabWidth, self._zones, 0
+	local width, zones, time = self.SidebarCollapsed and 52 or self.TabWidth, self._zones, 0.35
 	Tween(zones.Left, { Size = udim2(0, width, 1, 0) }, time)
 	Tween(zones.Right, { Position = fromOffset(width, 0), Size = udim2(1, -width, 1, 0) }, time)
 	Tween(zones.Sidebar, { Size = udim2(0, width - 1, 1, -TOPBAR) }, time)
@@ -8080,10 +8109,8 @@ function Window:AddTab(config, icon)
 		config = { Title = config, Icon = icon }
 	end
 	config = config or {}
-	local hidden = config.Hidden == true
-	local index = hidden and 1000 or #self.Tabs + 1
+	local index = #self.Tabs + 1
 	local tab = setmetatable({
-		Hidden = hidden,
 		Window = self,
 		Title = config.Title or ("Tab " .. index),
 		Index = index,
@@ -8099,7 +8126,6 @@ function Window:AddTab(config, icon)
 		Size = udim2(1, 0, 0, TAB_HEIGHT),
 		BackgroundTransparency = 1,
 		LayoutOrder = index,
-		Visible = not hidden,
 		Parent = self.TabList,
 	})
 	Corner(button, 6)
@@ -8171,11 +8197,9 @@ function Window:AddTab(config, icon)
 
 	Adopt(button)
 	Adopt(page)
-	if not hidden then
-		insert(self.Tabs, tab)
-	end
+	insert(self.Tabs, tab)
 	tab:_Render(true)
-	if not hidden and not self.SelectedTab then
+	if not self.SelectedTab then
 		self:SelectTab(tab)
 	end
 	return tab
@@ -8229,10 +8253,8 @@ function Window:SelectTab(tab)
 	end
 	tab.Selected = true
 	tab:_Render()
-	self._lens.Visible = not tab.Hidden
-	if not tab.Hidden then
-		self:_MoveLens(tab.Index, previous == nil or previous.Hidden)
-	end
+	self._lens.Visible = true
+	self:_MoveLens(tab.Index, previous == nil)
 	self:_ShowPage(tab.Page, direction, previous and previous.Page)
 
 	self:_ShowTitle(tab.Title, direction, previous ~= nil)
@@ -8241,14 +8263,65 @@ function Window:SelectTab(tab)
 end
 
 function Window:_ShowPage(page: GuiObject, direction: number, previous: GuiObject?)
-	if previous then
-		previous.Visible = false
+	self._pageToken = (self._pageToken or 0) + 1
+	local token = self._pageToken
+	local pages = self.Pages
+	local first, second = self._groups[1], self._groups[2]
+
+	local function held(group: CanvasGroup): GuiObject?
+		return group:FindFirstChildOfClass("ScrollingFrame")
 	end
-	page.Visible = true
-	if previous then
-		Set(page, { Position = fromOffset(20 * direction, 0) })
-		Tween(page, { Position = fromOffset(0, 0) }, 0.18)
+
+	local function release(group: CanvasGroup)
+		local child = held(group)
+		if child then
+			child.Visible = child == self.SelectedTab.Page
+			child.Parent = pages
+		end
+		group.Visible = false
 	end
+
+	if not UbunLuaU.Animations or not previous then
+		release(first)
+		release(second)
+		page.Visible = true
+		page.Parent = pages
+		return
+	end
+
+	local incoming, outgoing = first, second
+	if held(second) == page or (held(first) ~= page and held(first) == previous) then
+		incoming, outgoing = second, first
+	end
+
+	if held(incoming) ~= page then
+		release(incoming)
+		Set(incoming, { Position = fromOffset(40 * direction, 0), GroupTransparency = 1 })
+		page.Parent = incoming
+	end
+	if held(outgoing) ~= previous then
+		release(outgoing)
+		Set(outgoing, { Position = fromOffset(0, 0), GroupTransparency = 0 })
+		previous.Parent = outgoing
+	end
+	page.Visible, previous.Visible = true, true
+	incoming.ZIndex, outgoing.ZIndex = 3, 2
+	incoming.Visible, outgoing.Visible = true, true
+
+	local _, leaving = Tween(outgoing, { Position = fromOffset(-40 * direction, 0), GroupTransparency = 1 }, 0.22)
+
+	delay(leaving * 0.45, function()
+		if token ~= self._pageToken or self.Destroyed then
+			return
+		end
+		local _, arriving = Tween(incoming, { Position = fromOffset(0, 0), GroupTransparency = 0 }, 0.28)
+		delay(arriving, function()
+			if token == self._pageToken and not self.Destroyed then
+				release(incoming)
+				release(outgoing)
+			end
+		end)
+	end)
 end
 
 function Window:_Filter(query)
@@ -8441,6 +8514,7 @@ function Window:Destroy()
 	end
 	self.Destroyed = true
 	self.Visible = false
+	self:_CancelFade()
 	for element in self._elements do
 		Keybinds[element] = nil
 		element:_Release()
@@ -8489,7 +8563,7 @@ function UbunLuaU:SetTheme(name: string)
 	self.Accent = nil
 	clear(self.Overrides)
 	BuildTheme(name)
-	ApplyTheme()
+	ApplyTheme(true)
 	return true
 end
 
@@ -8592,7 +8666,7 @@ function UbunLuaU:ResetColors()
 	self.Accent = nil
 	clear(self.Overrides)
 	BuildTheme(self.ThemeName)
-	ApplyTheme()
+	ApplyTheme(true)
 end
 
 function UbunLuaU:SetNotificationPosition(position)
@@ -9587,17 +9661,10 @@ do
 		if enabled == false or self.Unloaded then
 			Disable()
 			self.CustomCursor = false
-			self._wantCursor = false
 			return true
 		end
 		if not UserInputService.MouseEnabled or not LoadAsset("arrow") then
 			return false
-		end
-		self._wantCursor = true
-		if self.CursorDisabled then
-			Disable()
-			self.CustomCursor = false
-			return true
 		end
 		if not image or not image.Parent then
 			image = Create("ImageLabel", {
@@ -9623,109 +9690,6 @@ do
 end
 
 UbunLuaU.cconsole = CConsole
-UbunLuaU.AnonymousImage = "rbxthumb://type=Asset&id=12398232638&w=150&h=150"
-
-function UbunLuaU:_Headshot(userId)
-	return "rbxthumb://type=AvatarHeadShot&id=" .. tostring(userId or LocalPlayer.UserId) .. "&w=150&h=150"
-end
-
-function UbunLuaU.Anonamize(first, second)
-	local state = first
-	if first == UbunLuaU then
-		state = second
-	end
-	UbunLuaU.Anonymous = state == true
-	for _, window in ipairs(UbunLuaU.Windows) do
-		window:_RenderPlayer()
-		for element in window._elements do
-			if element.Type == "Greeting" then
-				element:Refresh()
-			elseif element.PlayerList then
-				element:_Build()
-				element:_UpdateDisplay()
-			end
-		end
-	end
-	return UbunLuaU
-end
-
-function UbunLuaU:SetCursorDisabled(state)
-	self.CursorDisabled = state == true
-	if self._wantCursor then
-		self:SetCustomCursor(true)
-	end
-end
-
-function Window:_RenderPlayer()
-	local hidden = UbunLuaU.Anonymous
-	local displayName, userName = self._playerLabels[1], self._playerLabels[2]
-	displayName.Text = hidden and "Player" or LocalPlayer.DisplayName
-	userName.Text = hidden and "@Player" or "@" .. LocalPlayer.Name
-	self._playerAvatar.Image = hidden and UbunLuaU.AnonymousImage
-		or UbunLuaU:_Headshot()
-end
-
-function Window:SetPlayerInfoVisible(visible)
-	self.PlayerCard.Visible = visible ~= false
-	local footer = self.PlayerCard.Visible and 56 or 0
-	Tween(self.TabList, { Size = udim2(1, 0, 1, -(self._listTop + footer)) }, 0.2)
-	return self
-end
-
-function Window:_PlaceLibraryButton(duration)
-	local width = self._controlWidths[self.ControlStyle]
-	Tween(self._libraryButton, { Position = udim2(1, -(10 + width + 6), 0.5, 0) }, duration)
-end
-
-function Window:ToggleLibrarySettings()
-	if self.SelectedTab ~= self._libraryTab then
-		self._previousTab = self.SelectedTab
-		self:SelectTab(self._libraryTab)
-	elseif self._previousTab then
-		self:SelectTab(self._previousTab)
-	end
-	return self
-end
-
-
-function Window:_BuildLibrarySettings(showPlayerInfo)
-	local tab = self:AddTab({ Title = "Library Settings", Hidden = true })
-	self._libraryTab = tab
-	local section = tab:AddSection("Library Settings", { Collapsible = false })
-	section:AddToggle("UbunLuaUDisableCursor", {
-		Title = "Disable Custom Cursor",
-		Style = "Checkbox",
-		Default = UbunLuaU.CursorDisabled == true,
-		Callback = function(on)
-			UbunLuaU:SetCursorDisabled(on)
-		end,
-	})
-	section:AddToggle("UbunLuaURemovePlayerInfo", {
-		Title = "Remove Player Info",
-		Style = "Checkbox",
-		Default = not showPlayerInfo,
-		Callback = function(on)
-			self:SetPlayerInfoVisible(not on)
-		end,
-	})
-	section:AddButton({
-		Title = "Unload UI",
-		Style = "Danger",
-		Callback = function()
-			self:Dialog({
-				Title = "Unload UI?",
-				Content = "This removes the whole interface.",
-				Buttons = {
-					{ Title = "Cancel", Style = "Default" },
-					{ Title = "Unload", Style = "Danger", Callback = function()
-						UbunLuaU:Destroy()
-					end },
-				},
-			})
-		end,
-	})
-	self:SetPlayerInfoVisible(showPlayerInfo)
-end
 
 UbunLuaU.ThemeIds = table.freeze({
 	Dark = "Ubuntu Dark",
