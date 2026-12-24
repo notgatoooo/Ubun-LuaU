@@ -1,4 +1,4 @@
-local BETA = true
+local BETA = false
 local BASE = "https://raw.githubusercontent.com/notgatoooo/Ubun-LuaU/refs/heads/main/"
 local SOURCE = BASE .. (BETA and "beta/src/library.lua" or "src/library.lua")
 
