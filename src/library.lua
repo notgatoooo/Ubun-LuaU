@@ -6231,7 +6231,7 @@ function Container:AddDivider()
 	local frame = Create("Frame", {
 		Name = "Divider",
 		BackgroundTransparency = 1,
-		Size = udim2(1, 0, 0, 9),
+		Size = udim2(1, 0, 0, 12),
 		LayoutOrder = NextOrder(self),
 		Parent = self.Holder,
 	})
@@ -6980,14 +6980,18 @@ function Section:_UpdateSeparators()
 	end)
 
 	local count = #visible
-	local previous
 	for index, child in ipairs(visible) do
 		local element = owners[child]
 		if element then
-			element._separator.Visible = previous ~= nil and owners[previous] ~= nil
+			local above = visible[index - 1]
+			local below = visible[index + 1]
+			local joinedAbove = above ~= nil and owners[above] ~= nil
+			local joinedBelow = below ~= nil and owners[below] ~= nil
 
-			local top = index == 1 and 12 or 0
-			local bottom = index == count and 12 or 0
+			element._separator.Visible = joinedAbove
+
+			local top = joinedAbove and 0 or 12
+			local bottom = joinedBelow and 0 or 12
 			if element._edgeTop ~= top or element._edgeBottom ~= bottom then
 				element._edgeTop, element._edgeBottom = top, bottom
 				Element._Edges(element._corner, top, bottom)
@@ -6996,7 +7000,6 @@ function Section:_UpdateSeparators()
 				end
 			end
 		end
-		previous = child
 	end
 end
 
