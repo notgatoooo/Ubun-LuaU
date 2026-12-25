@@ -3,7 +3,7 @@ print("[Ubun-LuaU] starting showcase...")
 local UbunLuaU
 
 local ok, err = xpcall(function()
-local beta = true
+local beta = false -- keep this false unless you want to test beta.
 
 if beta then
     UbunLuaU = loadstring(game:HttpGet("https://raw.githubusercontent.com/notgatoooo/Ubun-LuaU/refs/heads/main/beta/src/library.lua"))()
