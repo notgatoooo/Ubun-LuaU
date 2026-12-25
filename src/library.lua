@@ -9162,10 +9162,18 @@ do
 				colors[key] = color:ToHex()
 			end
 		end
+		local window = self.Windows[1]
 		local encodedOk, encoded = pcall(HttpService.JSONEncode, HttpService, {
+			TextScale = TextScale,
+			Scale = window and window.UserScale or nil,
 			Base = self.ThemeName,
 			Accent = self.Accent and self.Accent:ToHex() or nil,
 			Colors = colors,
+			Font = self.FontName,
+			Weight = self.FontWeight,
+			Roundness = Roundness,
+			Transparent = self.Transparent,
+			Transparency = self.Transparency,
 		})
 		if not encodedOk then
 			return false, "Couldn't encode the theme."
@@ -9208,6 +9216,26 @@ do
 		end
 		BuildTheme(self.ThemeName)
 		ApplyTheme(true)
+		if data.Font and not self:SetFont(data.Font, data.Weight) then
+			self:SetFontWeight(data.Weight)
+		end
+		if tonumber(data.Roundness) then
+			self:SetRoundness(data.Roundness)
+		end
+		if tonumber(data.Transparency) then
+			self.Transparency = clamp(tonumber(data.Transparency), 0, 0.9)
+		end
+		if data.Transparent ~= nil then
+			self:SetTransparent(data.Transparent)
+		end
+		if tonumber(data.TextScale) then
+			self:SetTextScale(tonumber(data.TextScale))
+		end
+		if tonumber(data.Scale) then
+			for _, window in ipairs(self.Windows) do
+				window:SetScale(tonumber(data.Scale))
+			end
+		end
 		return true
 	end
 
@@ -9704,7 +9732,7 @@ do
 		})
 		showAutoload()
 
-		local saved = tab:AddSection("Saved themes", { Description = "Saves the theme, accent and custom colours." })
+		local saved = tab:AddSection("Saved themes", { Description = "Saves the theme, colours, font, roundness, see-through, text size and interface size." })
 		local themeName = saved:AddInput("UbunLuaUThemeName", { Title = "Name", Placeholder = "my theme", Save = false })
 		local themeList, themeActions
 		local function showThemeAutoload()
@@ -9758,7 +9786,7 @@ do
 				{ Title = "Overwrite", Callback = selectedTheme(function(name)
 					window:Dialog({
 						Title = "Overwrite \"" .. name .. "\"?",
-						Content = "Warning: the saved theme will be replaced with your current colours. This can't be undone.",
+						Content = "Warning: the saved theme will be replaced with your current look. This can't be undone.",
 						Buttons = {
 							{ Title = "Cancel", Style = "Default" },
 							{ Title = "Overwrite", Style = "Danger", Callback = function()
