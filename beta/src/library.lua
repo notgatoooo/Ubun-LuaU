@@ -3008,6 +3008,18 @@ end
 local Element = {}
 Element.__index = Element
 
+function Element._Edges(corner, top, bottom)
+	CornerRegistry[corner] = { top, bottom }
+	local upper = udim(0, floor(top * Roundness + 0.5))
+	local lower = udim(0, floor(bottom * Roundness + 0.5))
+	pcall(function()
+		corner.TopLeftRadius = upper
+		corner.TopRightRadius = upper
+		corner.BottomLeftRadius = lower
+		corner.BottomRightRadius = lower
+	end)
+end
+
 local function Class()
 	local class = setmetatable({}, { __index = Element })
 	class.__index = class
@@ -3069,7 +3081,7 @@ local function Card(container, opts: ElementOptions, kind: string, clickable: bo
 		LayoutOrder = NextOrder(container),
 		Parent = container.Holder,
 	})
-	Corner(frame, (boxed or container.Owner) and 8 or 12)
+	element._corner = Corner(frame, (boxed or container.Owner) and 8 or 12)
 	element.Stroke = Stroke(frame, function()
 		if element.Style == "Primary" then
 			return Theme.Accent
@@ -3337,7 +3349,10 @@ function Element:Lock(reason)
 			Parent = self.Frame,
 		})
 		Bind(self._lock, { BackgroundColor3 = "Background" })
-		Corner(self._lock, (self.Boxed or self.Container.Owner) and 8 or 12)
+		self._lockCorner = Corner(self._lock, (self.Boxed or self.Container.Owner) and 8 or 12)
+		if self._edgeTop then
+			Element._Edges(self._lockCorner, self._edgeTop, self._edgeBottom)
+		end
 		self._lockLabel = Text(self._lock, "", 12, "Medium", "SubText", {
 			AnchorPoint = vector2(1, 0.5),
 			Position = udim2(1, -14, 0.5, 0),
@@ -3401,7 +3416,7 @@ end
 
 local Container = {}
 
-function Container._Chickens(holder, height: number?)
+function Container._Chickens(holder, height: number?, changed: (() -> ())?)
 	local label = Text(holder, "Nobody here but us chickens!", 13, "Regular", "SubText", {
 		Size = udim2(1, 0, 0, height or 44),
 		TextWrapped = true,
@@ -3421,11 +3436,17 @@ function Container._Chickens(holder, height: number?)
 			shown += 1
 			label.Visible = false
 		end
+		if changed then
+			changed()
+		end
 		entry.Connection = child:GetPropertyChangedSignal("Visible"):Connect(function()
 			if entry.Visible ~= child.Visible then
 				entry.Visible = child.Visible
 				shown += if entry.Visible then 1 else -1
 				label.Visible = shown == 0
+				if changed then
+					changed()
+				end
 			end
 		end)
 	end)
@@ -3440,6 +3461,9 @@ function Container._Chickens(holder, height: number?)
 		if entry.Visible then
 			shown -= 1
 			label.Visible = shown == 0
+		end
+		if changed then
+			changed()
 		end
 	end)
 
@@ -4032,9 +4056,36 @@ function Container:AddSlider(a, b)
 	element._fill, element._knob, element._box = fill, knob, box
 
 	local hovered = false
+	local grips
+	local function gripColor()
+		return Darken(Theme.Knob, 0.3)
+	end
 	local function sizeKnob()
-		local size = element.Dragging and 22 or (hovered and 20 or 18)
-		Tween(knob, { Size = fromOffset(size, size) }, 0.2)
+		local held = element.Dragging
+		local size = hovered and 20 or 18
+		Tween(knob, { Size = held and fromOffset(26, 18) or fromOffset(size, size) }, 0.2)
+		if held and not grips then
+			grips = {}
+			for index = -1, 1 do
+				local grip = Create("Frame", {
+					Name = "Grip",
+					AnchorPoint = vector2(0.5, 0.5),
+					Position = udim2(0.5, index * 4, 0.5, 0),
+					Size = fromOffset(2, 8),
+					BackgroundTransparency = 1,
+					ZIndex = 2,
+					Parent = knob,
+				})
+				Corner(grip, PILL)
+				Bind(grip, { BackgroundColor3 = gripColor })
+				insert(grips, grip)
+			end
+		end
+		if grips then
+			for _, grip in grips do
+				Tween(grip, { BackgroundTransparency = held and 0 or 1 }, 0.15)
+			end
+		end
 	end
 	Hover(hit, function()
 		hovered = true
@@ -6762,7 +6813,9 @@ function Tab:AddSection(title, opts)
 		List(inner, 8)
 	end
 
-	Container._Chickens(inner)
+	Container._Chickens(inner, nil, section.Boxed and function()
+		section:_QueueSeparators()
+	end or nil)
 	section.Frame, section.Content, section.Holder = frame, content, inner
 	insert(self._sections, section)
 	Adopt(frame)
@@ -6773,14 +6826,30 @@ function Section:_UpdateSeparators()
 	if not self.Boxed then
 		return
 	end
-	local first, firstOrder
+	local first, firstOrder, last, lastOrder
 	for _, child in ipairs(self.Holder:GetChildren()) do
-		if child:IsA("GuiObject") and child.Visible and (firstOrder == nil or child.LayoutOrder < firstOrder) then
-			first, firstOrder = child, child.LayoutOrder
+		if child:IsA("GuiObject") and child.Visible then
+			local order = child.LayoutOrder
+			if firstOrder == nil or order < firstOrder then
+				first, firstOrder = child, order
+			end
+			if lastOrder == nil or order > lastOrder then
+				last, lastOrder = child, order
+			end
 		end
 	end
 	for _, element in ipairs(self._cards) do
-		element._separator.Visible = element.Frame ~= first
+		local frame = element.Frame
+		element._separator.Visible = frame ~= first
+		local top = frame == first and 12 or 0
+		local bottom = frame == last and 12 or 0
+		if element._edgeTop ~= top or element._edgeBottom ~= bottom then
+			element._edgeTop, element._edgeBottom = top, bottom
+			Element._Edges(element._corner, top, bottom)
+			if element._lockCorner then
+				Element._Edges(element._lockCorner, top, bottom)
+			end
+		end
 	end
 end
 
@@ -8642,6 +8711,8 @@ function UbunLuaU:SetRoundness(scale: number)
 	for corner, base in CornerRegistry do
 		if corner.Parent == nil then
 			CornerRegistry[corner] = nil
+		elseif type(base) == "table" then
+			Element._Edges(corner, base[1], base[2])
 		else
 			corner.CornerRadius = udim(0, floor(base * Roundness + 0.5))
 		end
