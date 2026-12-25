@@ -6,7 +6,7 @@ Ubun-LuaU is a clean and Optimized UI Library based on the **Ubuntu Linux** Styl
 
 # Why use Ubun-Luau?
 Depends on your Preferences but Ubun-LuaU aims for a consistent yet Optimized and Detailed UI Design!
-<span style="font-size: 10px;">We're also fully Open Source!</span>
+<sub>We're also fully Open Source!</sub>
 
 # Credits
 Console Logging: debUNC @ https://discord.gg/aNC5GZc2V
