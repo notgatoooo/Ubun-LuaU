@@ -6963,30 +6963,40 @@ function Section:_UpdateSeparators()
 	if not self.Boxed then
 		return
 	end
-	local first, firstOrder, last, lastOrder
+
+	local owners = {}
+	for _, element in ipairs(self._cards) do
+		owners[element.Frame] = element
+	end
+
+	local visible = {}
 	for _, child in ipairs(self.Holder:GetChildren()) do
 		if child:IsA("GuiObject") and child.Visible then
-			local order = child.LayoutOrder
-			if firstOrder == nil or order < firstOrder then
-				first, firstOrder = child, order
-			end
-			if lastOrder == nil or order > lastOrder then
-				last, lastOrder = child, order
-			end
+			insert(visible, child)
 		end
 	end
-	for _, element in ipairs(self._cards) do
-		local frame = element.Frame
-		element._separator.Visible = frame ~= first
-		local top = frame == first and 12 or 0
-		local bottom = frame == last and 12 or 0
-		if element._edgeTop ~= top or element._edgeBottom ~= bottom then
-			element._edgeTop, element._edgeBottom = top, bottom
-			Element._Edges(element._corner, top, bottom)
-			if element._lockCorner then
-				Element._Edges(element._lockCorner, top, bottom)
+	table.sort(visible, function(a, b)
+		return a.LayoutOrder < b.LayoutOrder
+	end)
+
+	local count = #visible
+	local previous
+	for index, child in ipairs(visible) do
+		local element = owners[child]
+		if element then
+			element._separator.Visible = previous ~= nil and owners[previous] ~= nil
+
+			local top = index == 1 and 12 or 0
+			local bottom = index == count and 12 or 0
+			if element._edgeTop ~= top or element._edgeBottom ~= bottom then
+				element._edgeTop, element._edgeBottom = top, bottom
+				Element._Edges(element._corner, top, bottom)
+				if element._lockCorner then
+					Element._Edges(element._lockCorner, top, bottom)
+				end
 			end
 		end
+		previous = child
 	end
 end
 
