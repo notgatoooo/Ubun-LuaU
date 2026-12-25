@@ -1122,6 +1122,102 @@ do
 	end
 end
 
+Hide.Assets = {}
+Hide.Scrolls = Hide.Keep()
+Hide.IconData = {
+	Menu = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAABqElEQVR42u2aPU7EMBCFPy8BWpBo6JBWNFAgAQ0SLeIC3ISCM1BwEw6wBQeAAiQKaNBKFFBDy8/GFInFCuJsst3Yb6rVWi7mm+eJ5yXOe0/OMSDzEAABEAABEAAByDiKGesukTz9PABc20ZjEc2l6EBttf7tDFbdAe99FRASXQcugU3jAMbACfDadByKSGOcAFvAQQLyXwO2gRdgoc7tt9oN02Co9DJwCuwBpUEFlMAicAecA59NCnC5j8NFh3XrhBzwHV2UIaKrsAAIgAAIgAAIgAAIgGaBGCDrtpivJ8PeAFzbRoMDUS9LLGzYBTaM+gG+VvAYuI9BiDlCJbAP3CTQJybAIXBNgyM0iFQ/FS/grx/gu/oBQS47wND4EXimssVcHwCtjSOHJjhNMNvHIAk9BnUTFAABEAABEAABEAABEICeV2G9Hs9RAWH6WwLOqGyxL4PHJUyzt8AF8DH1f6sCgm10DIwSKfQRcEWDJVZERmAHPFB5gkNsfyb3BDwScbln9QAHrBgH8NaaoCyx2QRTiLk+liYhBegmKAACIAACIAACIAD/4gfXeHFpr5vEOwAAAABJRU5ErkJggg==",
+	Maximize = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAADKElEQVR42u2bPW/TQBjHf2e7SUcGBkZUxB7RSmVgQ/Qb8A1AKgtDUIv4CCDBwggjn4KZoQwgmFigwMbAwEhJ7GPwc/SIEseOnei5S046WXGSi///5+Wel4ux1rLOI2HNx4aAdScgC0BApuUaFihCJMBUPfgCa9mQCHAPfA24LESYBSSfAKfAh1kkZErVvgD2gLcd+KkxcB14562t2gkaTziLBCkFkMv8I+vsTKytWgNyedATYBe4UtMEMuAXcATcEsmnQuIoNCdoBfBHmXXHHeCGkJh5ZJoQ4wDnxNKKmQHb8vlj4IW8ToHXdUxIexxQ1Hj+38AQeCw23wPuAp+Bg5gjwUzsfAg89cAfAy+BizFEgk3BPwCeiWDzWHOBeeD7TSLIJDLwWV3Jh0hAHfDjpsFTEhn4KOsBSwMfAgFLBa+dgKWD1xwHdAHeeg7RhkRAV5Lf8pKgrdk0WatpJnId2nKcyXUo97MGa+xaawv5/mDivX9TE/hUroctwLtp5Lpnrd2fuPffNEo6Q65e1wd+ABfkfhuH59cAZxZFtewCLvcfAa+Ar8C9lt7eryfMlLJR2hvsA2dMKWJ2rnoKCXDqmjZNbGIJhFw9MF/Fj2mNBFemlpvu8Ipte20JSD3bXjsCXIGyv0rb7oqAtCVJmezjh8An4Lmsp8b3VMUBtULJBlkdlL27SxLkGA0akcwBv0/Zpm5qv9NSWoBHAj5VYw4V6eRAsrFCUsup6eSUmc1JaRNNKXhSsV1d9V7v1NzK6hQzCk1OsKoiNPLUdKSlhrdKAvy+uokRfFdxQLDguyAgaPBtCQgefBsCogC/CAEmJvCLEJDGBL4pAYmEsdGAb0JAKhHcUUzgmxDwk/IQ4pOYwM+LBN0YSxZ3IKFxD3go4Lc5P5I6M9/SFv83JcAIeHf4+D7lOTwoDynW3T1saAT4/fWxfPYN8B24Tb3+fAJ8oTzvq5KEKgJcfz3nvEtzk/IkdpORUx5gPmFF3Z62BDgpnYqUe23Lbp626OvDzagJOnUdSDGkzV9WvgHvtZpA3aIoHWhBkE5w6X9b074Nqn1wTRWhDQEbAgIefwE/lF1mBlXUYwAAAABJRU5ErkJggg==",
+	Restore = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAADI0lEQVR42u2bT2sTQRjGf5NdGy2KCgXxVvAjFNSTH0As3sWLQj0qjbRfwJOKCvamxaN3T34E/3yH4lGEgqjFJtrs66HvkDVkm9nNbDqzyQvDJMvMZJ5n3vnzPjsxIsIsW4sZtzkBcwKabck4jGnDB7evnw0gs+QBCZABV4EVBW9iISBRzzQV66c68uvAB+AzcEVJSGKYAv0J6qbAAdABnmlbSc79JWQPsH1ZBbaA5ZJ9HAb/R8F31AtaOi3+NxEJIRnNF0Xkqxzatj5LHerbMh2t29O8o8+TorqhrQEncyO5VOS2DiO/ADwEnufWhCjOAaLJgsID+IPYDkJmKK8NfMznAC/gYyXAG/gYCfAKPjYCvIOPiYBawMdCQG3gQyfAaP96dYGPgYAM2KgLfOgE/ALWgCd1gQcwgcjiVrE5D+xovqvxgBUzNoGnQNsRvIyM/iKSxJY0iPkL3Ade6/Oe7xU2xHkvOTGjC1wDrjuMqFV9vgGPgS+FOkCgBPSBRSXC9u0ccLtCWwvA3VgIEO3oT2AbuDW0SJeRyTJgD3jnoieYQN8NnlXwQjlx1JbvAvsx7QLDW3M2rXZC9QDjaVpFtwuU6rwvd5tpS0N0yxAJmOrCFCIBGXCKQ92+6taUAT9i84BEDyE3NQo7XXLdSHIEArwFHuQIOf7tZsw2aMPON8AdD7+3D1xUTzAhrAmpg+sDPNKY/IJ6hHGY63vADT3V2cDmNyNeUYfsAZPYGvASOJED/R24pHkQHtAqUS5xSG0tvwG80u+JihtBmisBmbrxUckwEDCtjGWAe8D7ClFdVCfBIul6U5WcM004CZYFbwXMVognQF8eMA58m4HE1TgCan1jEzoBjQBflYDGgK9CQKPAlyWgceDLENBI8K4E+AAvoSpCrSmNvC1n8COtTYWAxAN4C3Y3V74blAsU3KFtab5ecPc2dbwDbNtZFpEtEVkden7saZQeYIXLy8CnnJgR/YLnGgzlr6pmDK6cv5gAvGFwbz+okLhIEbJqzYoqOh8ZCKSNsqMksbxkFZyePw09wL6zN00ceVdBJKPhNv/n6JyAGbd/og6nkAZCxyEAAAAASUVORK5CYII=",
+	Minus = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAABbUlEQVR42u3ab0rDQBAF8LfdeCKh9kp+s+k51GMp3siaOn7wBYdS0SZ0ZkvewLJJCMzOr0v/TFPMDEuOFRYeAhCAAAQgAAEIQAACEIAABCAAAQhAAAIQQGxUjrTokvEP7vhzSTugsuANgDse16UAdHzltwBeALwC6HktfkeaWeToOPf2HR8cxmv+npCRWfzefmKfhZBV/Dvnew5/LRQhs/idu2eXhZBVvC/wP/dcJcA5haUhtFB8KkIrxachtFR8CkJrxYcjtFh8KEKrxYchtFx8SI45C6uBb1Z/IdRogBXnbeBn9m8ID0drujjAmGjNBQyBX11P/Zw2M9tM3QlTGhDFzWMnpwfwzIbGcMH2xcAcTzx/5BrGnGc/9FgmPihZmOwWwA27OtX1+CJaagcAa56/uTWFAOAoYUZT0+ecVPxcgHERJfCVP7UTMCf/XAD9MSIAAQhAAAIQgAAEIAABCEAAAhCAAAQgAAFcV3wBOF+Y+mgu/V4AAAAASUVORK5CYII=",
+	Close = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAB2UlEQVR42u2ab26DMAzFH5CeqFPXK/Vboedod61pN5oKeB/maBHqupI0DhPPUkSLUOz3i/mTxJWIYM1WY+VGAARAAARAAARAAARAAAQQZ422UtakaqgSJkMVAAlAjgUGb7wRi0kGeIc7baNxJjTqcw9gq7FUUT2JyNxW6/FFRAb5tk7PuYj+5jbvo1Xfg4i86rlmbn915OgDgNMM6gGcAXT622Uceac+OgAXAIPG4NNfLDIgzIKjjsKnQSb4PruJz3YS06yWElDzS0A5ILg/fDWxfecOzBmIT/KBhQeYHbBVirqFZhdgeJ+6pYl/NoBnBe4MH66A4evqEQGm4nMBiBViLj4ngLmCiojPDeBRYcXEWwC4B+EUXHMqId4KwD0IB21FxFsCCAX50e7lx/pJVjiruCwBQEQ2ejyo6Ku2Xs+F15i01S+K8hbgQ5CvQX4I8VOYkyFOh7kgwiUxLopyWZwbI9wai9gcbRewOXq03hz1jnaTmZzFp+sUwlWP+9hMcAn1AVVQGdIBeAv273OZrz+46P+zxtDH1gfE1gj5EpktgA2AdwUxGJbIDFqeAwAfsXVCqy+SSgHgg6gMR/5WJiDFfyoAVooSAAEQAAEQAAEQAAEQAAH8T/sCmTNKTbdvghkAAAAASUVORK5CYII=",
+	Search = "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",
+}
+
+function Hide.Decode(text)
+	local native = (type(crypt) == "table" and (crypt.base64decode or crypt.base64_decode)) or base64_decode or base64decode
+	if type(native) == "function" then
+		local ok, result = pcall(native, text)
+		if ok and type(result) == "string" and string.sub(result, 2, 4) == "PNG" then
+			return result
+		end
+	end
+	local alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+	local values = {}
+	for i = 1, 64 do
+		values[string.byte(alphabet, i)] = i - 1
+	end
+	local out, count, pending, bits = {}, 0, 0, 0
+	for i = 1, #text do
+		local value = values[string.byte(text, i)]
+		if value then
+			pending = pending * 64 + value
+			bits += 6
+			if bits >= 8 then
+				bits -= 8
+				local scale = 2 ^ bits
+				count += 1
+				out[count] = string.char(pending // scale)
+				pending %= scale
+			end
+		end
+	end
+	return table.concat(out)
+end
+
+function Hide.Asset(name, data)
+	local cached = Hide.Assets[name]
+	if cached ~= nil then
+		return cached or nil
+	end
+	local load = (type(getcustomasset) == "function" and getcustomasset) or (type(getsynasset) == "function" and getsynasset)
+	if not load or type(writefile) ~= "function" then
+		return nil
+	end
+	local ok, result = pcall(function()
+		local file = "UbunLuaU_" .. name .. ".png"
+		writefile(file, Hide.Decode(data))
+		return load(file)
+	end)
+	Hide.Assets[name] = ok and result or false
+	return ok and result or nil
+end
+
+function Hide.Icon(name)
+	return Hide.Asset("icon_" .. name, Hide.IconData[name])
+end
+
+function Hide.Stash(page)
+	local bin = Hide.Bin
+	if not bin then
+		bin = Create("Folder", {})
+		Hide.Bin = bin
+	end
+	if page.Parent == bin then
+		return
+	end
+	Hide.Scrolls[page] = page.CanvasPosition
+	page.Visible = false
+	if not pcall(function()
+		page.Parent = bin
+	end) then
+		bin.Parent = game:GetService("Lighting")
+		page.Parent = bin
+	end
+end
+
+function Hide.Attach(page, parent)
+	local scroll = Hide.Bin and page.Parent == Hide.Bin and Hide.Scrolls[page]
+	page.Parent = parent
+	if scroll then
+		page.CanvasPosition = scroll
+		task.defer(function()
+			if page.Parent == parent then
+				page.CanvasPosition = scroll
+			end
+		end)
+	end
+end
+
 local Mirrored = Hide.Keep()
 local MirrorSkip = Hide.Keep()
 
@@ -1158,7 +1254,7 @@ local function Tween(object, props, duration)
 		running.Tween:Cancel()
 	end
 	local time = (duration or 0.2) / max(UbunLuaU.AnimationSpeed, 0.05)
-	if not UbunLuaU.Animations or time <= 0 then
+	if not UbunLuaU.Animations or time <= 0 or (Hide.Bin and object:IsDescendantOf(Hide.Bin)) then
 		for key, value in goal do
 			object[key] = value
 		end
@@ -2012,7 +2108,7 @@ local function IsShown(gui)
 		end
 		current = current.Parent
 	end
-	return current ~= nil
+	return current ~= nil and current ~= Hide.Bin
 end
 
 local Hover
@@ -7001,13 +7097,14 @@ do
 		local button, face = ControlButton(parent, name, size, hit, order)
 		Corner(face, PILL)
 		local function icon(kind)
+			local asset = Hide.Icon(kind)
 			local image = Create("ImageLabel", {
 				Name = kind,
 				AnchorPoint = vector2(0.5, 0.5),
 				Position = fromScale(0.5, 0.5),
-				Size = fromOffset(12, 12),
+				Size = asset and fromOffset(14, 14) or fromOffset(12, 12),
 				BackgroundTransparency = 1,
-				Image = "rbxassetid://" .. UbunLuaU.Enums.Images[kind],
+				Image = asset or "rbxassetid://" .. UbunLuaU.Enums.Images[kind],
 				ZIndex = 3,
 				Parent = face,
 			})
@@ -7278,8 +7375,8 @@ do
 		LightButton(lights, "Maximize", lightSize, lightHit, 2)
 		LightButton(lights, "Close", lightSize, lightHit, 3)
 
-		local searchButton = HeaderButton(leftZone, "SearchButton", config.SearchIcon or 118685771787843, 0, udim2(0, 6, 0.5, 0))
-		local menuButton = HeaderButton(leftZone, "MenuButton", config.MenuIcon or 90812069520281, 1, udim2(1, -6, 0.5, 0))
+		local searchButton = HeaderButton(leftZone, "SearchButton", config.SearchIcon or Hide.Icon("Search") or 118685771787843, 0, udim2(0, 6, 0.5, 0))
+		local menuButton = HeaderButton(leftZone, "MenuButton", config.MenuIcon or Hide.Icon("Menu") or 90812069520281, 1, udim2(1, -6, 0.5, 0))
 
 		local titleRow = Create("Frame", {
 			Name = "Title",
@@ -7476,6 +7573,7 @@ do
 		local content = Create("Frame", {
 			Name = "Content",
 			BackgroundTransparency = 1,
+			ClipsDescendants = true,
 			Position = fromOffset(tabWidth, TOPBAR),
 			Size = udim2(1, -tabWidth, 1, -TOPBAR),
 			ZIndex = 2,
@@ -7610,6 +7708,8 @@ do
 				local startSize = window.Size
 				local origin = holder.AbsolutePosition - gui.AbsolutePosition + holder.AbsoluteSize / 2
 				window._resizing = handle.Kind
+				window._layoutToken = (window._layoutToken or 0) + 1
+				local nextLayout = 0
 				BeginDrag(input, function(position)
 					local factor = window:GetScale()
 					local delta = vector2(position.X, position.Y) - start
@@ -7625,8 +7725,14 @@ do
 					holder.Size = fromOffset(width, height)
 					window.Size = vector2(width, height)
 					window._home = holder.Position
+					local now = clock()
+					if now >= nextLayout then
+						nextLayout = now + 1 / 30
+						window:_PinPages()
+					end
 				end, function()
 					window._resizing = nil
+					window.Pages.Size = fromScale(1, 1)
 				end)
 			end)
 		end
@@ -7989,6 +8095,27 @@ function Window:Minimize(state: boolean?)
 	return self:Show()
 end
 
+function Window:_PinPages()
+	local size = self.Size
+	self.Pages.Size = fromOffset(size.X - (self.SidebarCollapsed and 52 or self.TabWidth), size.Y - TOPBAR)
+end
+
+function Window:_HoldLayout(duration)
+	self._layoutToken = (self._layoutToken or 0) + 1
+	local token = self._layoutToken
+	local time = UbunLuaU.Animations and duration / max(UbunLuaU.AnimationSpeed, 0.05) or 0
+	if time <= 0 then
+		self.Pages.Size = fromScale(1, 1)
+		return
+	end
+	self:_PinPages()
+	delay(time, function()
+		if token == self._layoutToken and not self.Destroyed then
+			self.Pages.Size = fromScale(1, 1)
+		end
+	end)
+end
+
 function Window:Maximize(state: boolean?, instant: boolean?)
 	if state == nil then
 		state = not self.Maximized
@@ -8005,6 +8132,7 @@ function Window:Maximize(state: boolean?, instant: boolean?)
 	else
 		self.Size, self._home = self._restore.Size, self._restore.Position
 	end
+	self:_HoldLayout(instant and 0 or 0.35)
 	Tween(self.Holder, { Size = fromOffset(self.Size.X, self.Size.Y), Position = self._home }, instant and 0 or 0.35)
 	for _, handle in ipairs(self._handles) do
 		handle.Object.Visible = self.Resizable and not state
@@ -8140,6 +8268,7 @@ function Window:SetSize(size)
 		self:Maximize(false)
 	end
 	self.Size = ToVector2(size, self.Size)
+	self:_HoldLayout(0.35)
 	Tween(self.Holder, { Size = fromOffset(self.Size.X, self.Size.Y) }, 0.35)
 	return self
 end
@@ -8186,6 +8315,7 @@ function Window:SetSidebarCollapsed(collapsed)
 		self:SetSearchOpen(false)
 	end
 	local width, zones, time = self.SidebarCollapsed and 52 or self.TabWidth, self._zones, 0.35
+	self:_HoldLayout(time)
 	Tween(zones.Left, { Size = udim2(0, width, 1, 0) }, time)
 	Tween(zones.Right, { Position = fromOffset(width, 0), Size = udim2(1, -width, 1, 0) }, time)
 	Tween(zones.Sidebar, { Size = udim2(0, width - 1, 1, -TOPBAR) }, time)
@@ -8311,6 +8441,8 @@ function Window:AddTab(config, icon)
 	tab:_Render(true)
 	if not self.SelectedTab then
 		self:SelectTab(tab)
+	else
+		Hide.Stash(page)
 	end
 	return tab
 end
@@ -8385,8 +8517,12 @@ function Window:_ShowPage(page: GuiObject, direction: number, previous: GuiObjec
 	local function release(group: CanvasGroup)
 		local child = held(group)
 		if child then
-			child.Visible = child == self.SelectedTab.Page
-			child.Parent = pages
+			if child == self.SelectedTab.Page then
+				child.Visible = true
+				child.Parent = pages
+			else
+				Hide.Stash(child)
+			end
 		end
 		group.Visible = false
 	end
@@ -8394,8 +8530,13 @@ function Window:_ShowPage(page: GuiObject, direction: number, previous: GuiObjec
 	if not UbunLuaU.Animations or not previous then
 		release(first)
 		release(second)
+		for _, tab in ipairs(self.Tabs) do
+			if tab.Page ~= page and tab.Page.Parent == pages then
+				Hide.Stash(tab.Page)
+			end
+		end
+		Hide.Attach(page, pages)
 		page.Visible = true
-		page.Parent = pages
 		return
 	end
 
@@ -8407,12 +8548,12 @@ function Window:_ShowPage(page: GuiObject, direction: number, previous: GuiObjec
 	if held(incoming) ~= page then
 		release(incoming)
 		Set(incoming, { Position = fromOffset(40 * direction, 0), GroupTransparency = 1 })
-		page.Parent = incoming
+		Hide.Attach(page, incoming)
 	end
 	if held(outgoing) ~= previous then
 		release(outgoing)
 		Set(outgoing, { Position = fromOffset(0, 0), GroupTransparency = 0 })
-		previous.Parent = outgoing
+		Hide.Attach(previous, outgoing)
 	end
 	page.Visible, previous.Visible = true, true
 	incoming.ZIndex, outgoing.ZIndex = 3, 2
@@ -8641,6 +8782,9 @@ function Window:Destroy()
 	if self.ToggleButton then
 		self.ToggleButton:Destroy()
 	end
+	for _, tab in ipairs(self.Tabs) do
+		tab.Page:Destroy()
+	end
 	self.Holder:Destroy()
 end
 
@@ -8650,6 +8794,11 @@ function UbunLuaU:SetRightToLeft(state: boolean)
 		self.RightToLeft = state
 		for _, window in ipairs(self.Windows) do
 			MirrorTree(window.Body, state)
+			for _, tab in ipairs(window.Tabs) do
+				if Hide.Bin and tab.Page.Parent == Hide.Bin then
+					MirrorTree(tab.Page, state)
+				end
+			end
 			if window.ToggleButton then
 				MirrorTree(window.ToggleButton, state)
 			end
@@ -8822,6 +8971,10 @@ function UbunLuaU:Destroy()
 	if Gui then
 		Gui:Destroy()
 		Gui = nil
+	end
+	if Hide.Bin then
+		Hide.Bin:Destroy()
+		Hide.Bin = nil
 	end
 	if Hide.Root then
 		Hide.Root:Destroy()
@@ -9902,54 +10055,11 @@ do
 	local HOTSPOTS = { arrow = vector2(56 / 256, 51 / 256) }
 	local CENTER = vector2(0.5, 0.5)
 	local SIZE = 48
-	local assets, image, connection, shown = {}, nil, nil, nil
+	local image, connection, shown = nil, nil, nil
 	local hooked = false
 
-	local function Decode(text)
-		local native = (type(crypt) == "table" and (crypt.base64decode or crypt.base64_decode)) or base64_decode or base64decode
-		if type(native) == "function" then
-			local ok, result = pcall(native, text)
-			if ok and type(result) == "string" and string.sub(result, 2, 4) == "PNG" then
-				return result
-			end
-		end
-		local alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-		local values = {}
-		for i = 1, 64 do
-			values[string.byte(alphabet, i)] = i - 1
-		end
-		local out, buffer, bits = {}, 0, 0
-		for i = 1, #text do
-			local value = values[string.byte(text, i)]
-			if value then
-				buffer = buffer * 64 + value
-				bits += 6
-				if bits >= 8 then
-					bits -= 8
-					local scale = 2 ^ bits
-					insert(out, string.char(floor(buffer / scale)))
-					buffer %= scale
-				end
-			end
-		end
-		return table.concat(out)
-	end
-
 	local function LoadAsset(kind)
-		if assets[kind] ~= nil then
-			return assets[kind] or nil
-		end
-		local load = (type(getcustomasset) == "function" and getcustomasset) or (type(getsynasset) == "function" and getsynasset)
-		if not load or type(writefile) ~= "function" then
-			return nil
-		end
-		local ok, result = pcall(function()
-			local file = "UbunLuaU_cursor_" .. kind .. ".png"
-			writefile(file, Decode(DATA[kind]))
-			return load(file)
-		end)
-		assets[kind] = ok and result or false
-		return assets[kind] or nil
+		return Hide.Asset("cursor_" .. kind, DATA[kind])
 	end
 
 	local function Restore()
