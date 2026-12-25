@@ -9248,21 +9248,57 @@ do
 		return name ~= "" and name or nil
 	end
 
+	function UbunLuaU:SetThemeAutoload(name)
+		if not File.Supported() then
+			return false, Unsupported
+		end
+		local path = self.Folder .. "/theme-autoload.txt"
+		name = CleanName(name)
+		local ok, err
+		if name == "" then
+			ok = File.Delete(path)
+		else
+			ok, err = File.Write(path, name)
+		end
+		return ok, ok and nil or tostring(err or "Couldn't write the file.")
+	end
+
+	function UbunLuaU:GetThemeAutoload()
+		local name = CleanName(File.Read(self.Folder .. "/theme-autoload.txt") or "")
+		return name ~= "" and name or nil
+	end
+
+	function UbunLuaU:LoadThemeAutoload()
+		local name = self:GetThemeAutoload()
+		if not name then
+			return false, "No autoload theme set."
+		end
+		return self:LoadTheme(name)
+	end
+
 	function UbunLuaU:LoadAutoload()
 		local name = self:GetAutoload()
-		if not name then
-			return false, "No autoload config set."
+		local ok, err = false, "No autoload config set."
+		if name then
+			ok, err = self:LoadConfig(name)
 		end
-		return self:LoadConfig(name)
+		self:LoadThemeAutoload()
+		return ok, err
 	end
 
 	function UbunLuaU:LoadAutoloadAsync(callback: ConfigCallback?): thread?
 		local name = self:GetAutoload()
 		if not name then
+			self:LoadThemeAutoload()
 			SafeCall(nil, callback, false, "No autoload config set.")
 			return nil
 		end
-		return self:LoadConfigAsync(name, callback)
+		return self:LoadConfigAsync(name, function(ok, err)
+			if err ~= "Loading was cancelled." then
+				self:LoadThemeAutoload()
+			end
+			SafeCall(nil, callback, ok, err)
+		end)
 	end
 
 	local AccentPresets = {
@@ -9670,12 +9706,18 @@ do
 
 		local saved = tab:AddSection("Saved themes", { Description = "Saves the theme, accent and custom colours." })
 		local themeName = saved:AddInput("UbunLuaUThemeName", { Title = "Name", Placeholder = "my theme", Save = false })
-		local themeList
+		local themeList, themeActions
+		local function showThemeAutoload()
+			local auto = UbunLuaU:GetThemeAutoload()
+			themeList:SetDesc(auto and ("\"" .. auto .. "\" loads automatically when the script runs.") or "Nothing loads automatically.")
+			themeActions.Buttons[4]:SetTitle(auto and themeList.Value == auto and "Stop autoload" or "Autoload")
+		end
 		local function refreshThemes(pick)
 			themeList:SetValues(UbunLuaU:ListThemes())
 			if pick then
 				themeList:SetValue(pick, true)
 			end
+			showThemeAutoload()
 		end
 		local function selectedTheme(action)
 			return function()
@@ -9708,9 +9750,10 @@ do
 				if name then
 					themeName:SetValue(name, true)
 				end
+				showThemeAutoload()
 			end,
 		})
-		saved:AddButtonGroup({
+		themeActions = saved:AddButtonGroup({
 			Buttons = {
 				{ Title = "Overwrite", Callback = selectedTheme(function(name)
 					window:Dialog({
@@ -9737,6 +9780,9 @@ do
 						Buttons = {
 							{ Title = "Cancel", Style = "Default" },
 							{ Title = "Delete", Style = "Danger", Callback = function()
+								if UbunLuaU:GetThemeAutoload() == name then
+									UbunLuaU:SetThemeAutoload(nil)
+								end
 								local ok, err = UbunLuaU:DeleteTheme(name)
 								notify(ok, "Deleted \"" .. name .. "\".", err, "Themes")
 								refreshThemes()
@@ -9744,22 +9790,23 @@ do
 						},
 					})
 				end) },
+				{ Title = "Autoload", Callback = selectedTheme(function(name)
+					if UbunLuaU:GetThemeAutoload() == name then
+						local ok, err = UbunLuaU:SetThemeAutoload(nil)
+						notify(ok, "No theme loads automatically now.", err, "Themes")
+					else
+						local ok, err = UbunLuaU:SetThemeAutoload(name)
+						notify(ok, "\"" .. name .. "\" will load automatically.", err, "Themes")
+					end
+					showThemeAutoload()
+				end) },
 			},
 		})
 
+		showThemeAutoload()
+
 		local about = tab:AddSection("About")
-		local support = UbunLuaU:GetSupport()
-		local function yes(value)
-			return value and "Yes" or "No"
-		end
-		about:AddParagraph({
-			Title = "Ubun-LuaU " .. UbunLuaU.Version,
-			Content = "Executor: " .. UbunLuaU.Executor
-				.. "\nSaving configs: " .. yes(support.Files)
-				.. "\nCopy to clipboard: " .. yes(support.Clipboard)
-				.. "\nInterface parent: " .. tostring(UbunLuaU.GuiParentName)
-				.. "\nImages from files: " .. yes(support.CustomAssets),
-		})
+		about:AddLabel('Ubun-LuaU is made by <font color="#3FBF5F">not_.gato</font> on <font color="#5865F2">Discord</font>')
 		about:AddButton({
 			Title = "Reset settings",
 			Description = "Puts the look and behaviour back to how the script started. Your configs are kept.",
