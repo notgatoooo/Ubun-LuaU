@@ -8926,16 +8926,43 @@ do
 
 	local Unsupported = "Your executor can't save files."
 
-	local function ReadIndex()
+	local function ReadIndex(kind)
 		local names = {}
-		for name in string.gmatch(File.Read(UbunLuaU.Folder .. "/configs/index.txt") or "", "[^\n]+") do
+		for name in string.gmatch(File.Read(UbunLuaU.Folder .. "/" .. (kind or "configs") .. "/index.txt") or "", "[^\n]+") do
 			insert(names, name)
 		end
 		return names
 	end
 
-	local function WriteIndex(names)
-		File.Write(UbunLuaU.Folder .. "/configs/index.txt", table.concat(names, "\n"))
+	local function WriteIndex(names, kind)
+		File.Write(UbunLuaU.Folder .. "/" .. (kind or "configs") .. "/index.txt", table.concat(names, "\n"))
+	end
+
+	local function ListSaved(kind)
+		if not File.Supported() then
+			return {}
+		end
+		local names, seen = {}, {}
+		local folder = UbunLuaU.Folder .. "/" .. kind
+		local files = File.List(folder)
+		if files then
+			for _, file in ipairs(files) do
+				local name = tostring(file):match("([^/\\]+)%.json$")
+				if name and not seen[name] then
+					seen[name] = true
+					insert(names, name)
+				end
+			end
+		else
+			for _, name in ipairs(ReadIndex(kind)) do
+				if not seen[name] and File.Read(folder .. "/" .. name .. ".json") then
+					seen[name] = true
+					insert(names, name)
+				end
+			end
+		end
+		table.sort(names)
+		return names
 	end
 
 	UbunLuaU.Executor = "Unknown"
@@ -9110,29 +9137,95 @@ do
 	end
 
 	function UbunLuaU:ListConfigs()
+		return ListSaved("configs")
+	end
+
+	function UbunLuaU:_ThemePath(name)
+		return self.Folder .. "/themes/" .. name .. ".json"
+	end
+
+	function UbunLuaU:ListThemes()
+		return ListSaved("themes")
+	end
+
+	function UbunLuaU:SaveTheme(name: string): (boolean, string?)
+		name = CleanName(name)
+		if name == "" then
+			return false, "Enter a theme name first."
+		end
 		if not File.Supported() then
-			return {}
+			return false, Unsupported
 		end
-		local names, seen = {}, {}
-		local files = File.List(self.Folder .. "/configs")
-		if files then
-			for _, file in ipairs(files) do
-				local name = tostring(file):match("([^/\\]+)%.json$")
-				if name and not seen[name] then
-					seen[name] = true
-					insert(names, name)
-				end
-			end
-		else
-			for _, name in ipairs(ReadIndex()) do
-				if not seen[name] and File.Read(self:_ConfigPath(name)) then
-					seen[name] = true
-					insert(names, name)
-				end
+		local colors = {}
+		for key, color in self.Overrides do
+			if typeof(color) == "Color3" then
+				colors[key] = color:ToHex()
 			end
 		end
-		table.sort(names)
-		return names
+		local encodedOk, encoded = pcall(HttpService.JSONEncode, HttpService, {
+			Base = self.ThemeName,
+			Accent = self.Accent and self.Accent:ToHex() or nil,
+			Colors = colors,
+		})
+		if not encodedOk then
+			return false, "Couldn't encode the theme."
+		end
+		local ok, err = File.Write(self:_ThemePath(name), encoded)
+		if not ok then
+			return false, tostring(err or "Couldn't write the file.")
+		end
+		local names = ReadIndex("themes")
+		if not find(names, name) then
+			insert(names, name)
+			WriteIndex(names, "themes")
+		end
+		return true
+	end
+
+	function UbunLuaU:LoadTheme(name: string): (boolean, string?)
+		name = CleanName(name)
+		local raw = name ~= "" and File.Supported() and File.Read(self:_ThemePath(name))
+		if not raw then
+			return false, "Theme \"" .. name .. "\" was not found."
+		end
+		local ok, data = pcall(HttpService.JSONDecode, HttpService, raw)
+		if not ok or type(data) ~= "table" then
+			return false, "Theme \"" .. name .. "\" is corrupted."
+		end
+		local function color(hex)
+			local parsed, result = pcall(Color3.fromHex, hex)
+			return parsed and result or nil
+		end
+		if self.Themes[data.Base] then
+			self.ThemeName = data.Base
+		end
+		self.Accent = data.Accent and color(data.Accent) or nil
+		clear(self.Overrides)
+		if type(data.Colors) == "table" then
+			for key, hex in data.Colors do
+				self.Overrides[key] = color(hex)
+			end
+		end
+		BuildTheme(self.ThemeName)
+		ApplyTheme(true)
+		return true
+	end
+
+	function UbunLuaU:DeleteTheme(name: string): (boolean, string?)
+		name = CleanName(name)
+		if name == "" or not File.Read(self:_ThemePath(name)) then
+			return false, "Theme \"" .. name .. "\" was not found."
+		end
+		if not File.Delete(self:_ThemePath(name)) then
+			return false, "Couldn't delete the file."
+		end
+		local names = ReadIndex("themes")
+		local index = find(names, name)
+		if index then
+			remove(names, index)
+			WriteIndex(names, "themes")
+		end
+		return true
 	end
 
 	function UbunLuaU:SetAutoload(name)
@@ -9469,9 +9562,9 @@ do
 		local configs = tab:AddSection("Configs", { Description = "A config saves every setting and option in this window." })
 		local nameInput = configs:AddInput("UbunLuaUConfigName", { Title = "Name", Placeholder = "my config", Save = false })
 		local list, actions
-		local function notify(ok, success, err)
+		local function notify(ok, success, err, title)
 			UbunLuaU:Notify({
-				Title = "Configs",
+				Title = title or "Configs",
 				Content = ok and success or err,
 				Type = ok and "Success" or "Error",
 				Duration = 3,
@@ -9480,7 +9573,7 @@ do
 		local function showAutoload()
 			local auto = UbunLuaU:GetAutoload()
 			list:SetDesc(auto and ("\"" .. auto .. "\" loads automatically when the script runs.") or "Nothing loads automatically.")
-			actions.Buttons[3]:SetTitle(auto and list.Value == auto and "Stop autoload" or "Autoload")
+			actions.Buttons[4]:SetTitle(auto and list.Value == auto and "Stop autoload" or "Autoload")
 		end
 		local function refresh(pick)
 			list:SetValues(UbunLuaU:ListConfigs())
@@ -9526,6 +9619,20 @@ do
 		})
 		actions = configs:AddButtonGroup({
 			Buttons = {
+				{ Title = "Overwrite", Callback = selected(function(name)
+					window:Dialog({
+						Title = "Overwrite \"" .. name .. "\"?",
+						Content = "Warning: the saved config will be replaced with your current settings. This can't be undone.",
+						Buttons = {
+							{ Title = "Cancel", Style = "Default" },
+							{ Title = "Overwrite", Style = "Danger", Callback = function()
+								local ok, err = UbunLuaU:SaveConfig(name)
+								notify(ok, "Overwrote \"" .. name .. "\".", err)
+								refresh(ok and name or nil)
+							end },
+						},
+					})
+				end) },
 				{ Title = "Load", Callback = selected(function(name)
 					local ok, err = UbunLuaU:LoadConfig(name)
 					notify(ok, "Loaded \"" .. name .. "\".", err)
@@ -9560,6 +9667,85 @@ do
 			},
 		})
 		showAutoload()
+
+		local saved = tab:AddSection("Saved themes", { Description = "Saves the theme, accent and custom colours." })
+		local themeName = saved:AddInput("UbunLuaUThemeName", { Title = "Name", Placeholder = "my theme", Save = false })
+		local themeList
+		local function refreshThemes(pick)
+			themeList:SetValues(UbunLuaU:ListThemes())
+			if pick then
+				themeList:SetValue(pick, true)
+			end
+		end
+		local function selectedTheme(action)
+			return function()
+				if not themeList.Value then
+					return notify(false, nil, "Pick a theme from the list first.", "Themes")
+				end
+				action(themeList.Value)
+			end
+		end
+		saved:AddButton({
+			Title = "Save theme",
+			Description = "Saves under the name above. A theme with the same name is replaced.",
+			Callback = function()
+				local name = CleanName(themeName.Value)
+				if name == "" then
+					return notify(false, nil, "Type a name for the theme first.", "Themes")
+				end
+				local ok, err = UbunLuaU:SaveTheme(name)
+				notify(ok, "Saved \"" .. name .. "\".", err, "Themes")
+				refreshThemes(ok and name or nil)
+			end,
+		})
+		themeList = saved:AddDropdown("UbunLuaUThemeList", {
+			Title = "Saved themes",
+			Values = UbunLuaU:ListThemes(),
+			AllowNull = true,
+			Save = false,
+			Placeholder = "Pick one",
+			Callback = function(name)
+				if name then
+					themeName:SetValue(name, true)
+				end
+			end,
+		})
+		saved:AddButtonGroup({
+			Buttons = {
+				{ Title = "Overwrite", Callback = selectedTheme(function(name)
+					window:Dialog({
+						Title = "Overwrite \"" .. name .. "\"?",
+						Content = "Warning: the saved theme will be replaced with your current colours. This can't be undone.",
+						Buttons = {
+							{ Title = "Cancel", Style = "Default" },
+							{ Title = "Overwrite", Style = "Danger", Callback = function()
+								local ok, err = UbunLuaU:SaveTheme(name)
+								notify(ok, "Overwrote \"" .. name .. "\".", err, "Themes")
+								refreshThemes(ok and name or nil)
+							end },
+						},
+					})
+				end) },
+				{ Title = "Load", Callback = selectedTheme(function(name)
+					local ok, err = UbunLuaU:LoadTheme(name)
+					notify(ok, "Loaded \"" .. name .. "\".", err, "Themes")
+				end) },
+				{ Title = "Delete", Callback = selectedTheme(function(name)
+					window:Dialog({
+						Title = "Delete \"" .. name .. "\"?",
+						Content = "This permanently removes the theme file.",
+						Buttons = {
+							{ Title = "Cancel", Style = "Default" },
+							{ Title = "Delete", Style = "Danger", Callback = function()
+								local ok, err = UbunLuaU:DeleteTheme(name)
+								notify(ok, "Deleted \"" .. name .. "\".", err, "Themes")
+								refreshThemes()
+							end },
+						},
+					})
+				end) },
+			},
+		})
 
 		local about = tab:AddSection("About")
 		local support = UbunLuaU:GetSupport()
