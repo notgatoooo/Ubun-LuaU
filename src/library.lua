@@ -8568,7 +8568,21 @@ do
 		return self._listTop + 6 + y - self.TabList.CanvasPosition.Y
 	end
 
+	local function Places(section, collapsed)
+		if collapsed then
+			if section.Collapsible then
+				return udim2(0.5, -7, 0.5, 0), udim2(0.5, 10, 0.5, 0)
+			end
+			return fromScale(0.5, 0.5)
+		end
+		if section.Collapsible then
+			return udim2(1, -36, 0.5, 0), udim2(1, -14, 0.5, 0)
+		end
+		return udim2(1, -14, 0.5, 0)
+	end
+
 	function TabSection:_Resize(time)
+		self._count.Text = tostring(#self.Tabs)
 		Tween(self.Frame, { Size = udim2(1, 0, 0, Height(self)) }, time)
 		self._body.Size = udim2(1, 0, 0, max(#self.Tabs * (TAB_HEIGHT + TAB_GAP) - TAB_GAP, 0))
 		local window = self.Window
@@ -8581,8 +8595,10 @@ do
 
 	function TabSection:_Compact(collapsed, time)
 		Tween(self._label, { TextTransparency = collapsed and 1 or 0 }, time)
+		local badge, chevron = Places(self, collapsed)
+		Tween(self._badge, { Position = badge }, time)
 		if self._chevron then
-			Tween(self._chevron, { Position = collapsed and fromScale(0.5, 0.5) or udim2(1, -14, 0.5, 0) }, time)
+			Tween(self._chevron, { Position = chevron }, time)
 		end
 	end
 
@@ -8668,14 +8684,29 @@ do
 		})
 		section._label = Text(header, section.Title, 11, "Bold", "SubText", {
 			Position = fromOffset(8, 0),
-			Size = udim2(0, self.TabWidth - 49, 1, 0),
+			Size = udim2(0, self.TabWidth - 74, 1, 0),
 			TextTruncate = Enum.TextTruncate.AtEnd,
 			TextTransparency = self.SidebarCollapsed and 1 or 0,
+		})
+		local badgePosition, chevronPosition = Places(section, self.SidebarCollapsed)
+		local badge = Create("Frame", {
+			Name = "Count",
+			AnchorPoint = vector2(0.5, 0.5),
+			Position = badgePosition,
+			Size = fromOffset(18, 14),
+			Parent = header,
+		})
+		Corner(badge, PILL)
+		Bind(badge, { BackgroundColor3 = "ElementHover" })
+		section._badge = badge
+		section._count = Text(badge, "0", 10, "Bold", "SubText", {
+			Size = fromScale(1, 1),
+			TextXAlignment = XALIGN.Center,
 		})
 		if collapsible then
 			section._chevron = Icon("ChevronDown", header, 12, "SubText", {
 				AnchorPoint = vector2(0.5, 0.5),
-				Position = self.SidebarCollapsed and fromScale(0.5, 0.5) or udim2(1, -14, 0.5, 0),
+				Position = chevronPosition,
 				Rotation = section.Opened and 0 or -90,
 			})
 			header.Activated:Connect(function()
