@@ -8543,11 +8543,11 @@ function Window:AddTab(config, icon)
 end
 
 do
-	local HEADER, INDENT = 26, 12
+	local HEADER, INDENT, FOOT, INSET = 26, 2, 6, 5
 	local TabSection = Class()
 
 	local function Height(section)
-		return HEADER + (section.Opened and #section.Tabs * (TAB_HEIGHT + TAB_GAP) or 0)
+		return HEADER + (section.Opened and #section.Tabs * (TAB_HEIGHT + TAB_GAP) + FOOT or 0)
 	end
 
 	function Window:_LensY(index)
@@ -8713,12 +8713,22 @@ do
 		section._indent = self.SidebarCollapsed and 0 or INDENT
 		local guide = Create("Frame", {
 			Name = "Guide",
-			Position = fromOffset(4, HEADER + TAB_GAP),
-			Size = udim2(0, 1, 1, -(HEADER + TAB_GAP)),
-			BackgroundTransparency = 0.65,
+			Position = fromOffset(4, HEADER + TAB_GAP + INSET),
+			Size = udim2(0, 1, 1, -(HEADER + TAB_GAP * 2 + FOOT + INSET * 2)),
+			BackgroundTransparency = 0.5,
 			Parent = frame,
 		})
 		Bind(guide, { BackgroundColor3 = "SubText" })
+		Create("UIGradient", {
+			Rotation = 90,
+			Transparency = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 1),
+				NumberSequenceKeypoint.new(0.08, 0),
+				NumberSequenceKeypoint.new(0.92, 0),
+				NumberSequenceKeypoint.new(1, 1),
+			}),
+			Parent = guide,
+		})
 		section.Frame, section._body = frame, body
 		Adopt(frame)
 		insert(self._items, section)
