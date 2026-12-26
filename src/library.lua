@@ -4956,19 +4956,21 @@ function Container:AddInput(a, b)
 		function placeCounter()
 			local right = (opts.Clearable ~= false and box.Text ~= "") and 30 or 8
 			if right ~= current then
+				local time = current and 0.2 or 0
 				current = right
 				box.Size = udim2(1, -(10 + right + room + 6), 1, 0)
-				Set(element._counter, { Position = udim2(1, -right, 0.5, 0) })
+				Tween(element._counter, { Position = udim2(1, -right, 0.5, 0) }, time)
 			end
 		end
 		placeCounter()
 	end
 
+	local showClear
 	if opts.Clearable ~= false then
 		local clearButton = Create("TextButton", {
 			Name = "Clear",
-			AnchorPoint = vector2(1, 0.5),
-			Position = udim2(1, -5, 0.5, 0),
+			AnchorPoint = vector2(0.5, 0.5),
+			Position = udim2(1, -16, 0.5, 0),
 			Size = fromOffset(22, 22),
 			BackgroundTransparency = 1,
 			ZIndex = 3,
@@ -4985,6 +4987,31 @@ function Container:AddInput(a, b)
 			end
 		end)
 		element._clear = clearButton
+		local shown, token = element.Value ~= "", 0
+		local pop = Create("UIScale", { Scale = shown and 1 or 0, Parent = clearButton })
+		function showClear(state)
+			if state == shown then
+				return
+			end
+			shown = state
+			token += 1
+			local current = token
+			if state then
+				clearButton.Visible = true
+				Tween(pop, { Scale = 1 }, 0.2)
+				return
+			end
+			local _, time = Tween(pop, { Scale = 0 }, 0.15)
+			if time == 0 then
+				clearButton.Visible = false
+				return
+			end
+			delay(time, function()
+				if current == token then
+					clearButton.Visible = false
+				end
+			end)
+		end
 	end
 
 	box.Focused:Connect(function()
@@ -5010,8 +5037,8 @@ function Container:AddInput(a, b)
 		end
 	end)
 	box:GetPropertyChangedSignal("Text"):Connect(function()
-		if element._clear then
-			element._clear.Visible = box.Text ~= ""
+		if showClear then
+			showClear(box.Text ~= "")
 		end
 		if placeCounter then
 			placeCounter()
@@ -5052,9 +5079,6 @@ function Input:SetValue(text, silent)
 		self._setting = true
 		self._box.Text = text
 		self._setting = false
-	end
-	if self._clear then
-		self._clear.Visible = text ~= ""
 	end
 	if text == self.Value then
 		return self
@@ -7446,11 +7470,11 @@ do
 		local searchButton = HeaderButton(leftZone, "SearchButton", config.SearchIcon or Hide.Icon("Search") or 118685771787843, 0, udim2(0, 6, 0.5, 0))
 		local menuButton = HeaderButton(leftZone, "MenuButton", config.MenuIcon or Hide.Icon("Menu") or 90812069520281, 1, udim2(1, -6, 0.5, 0))
 
-		local titleRow = Create("Frame", {
+		local titleRow = Create("CanvasGroup", {
 			Name = "Title",
 			BackgroundTransparency = 1,
 			Position = fromOffset(40, 0),
-			Size = udim2(1, -80, 1, 0),
+			Size = udim2(0, tabWidth - 80, 1, 0),
 			ClipsDescendants = true,
 			ZIndex = 3,
 			Parent = leftZone,
@@ -7623,14 +7647,14 @@ do
 				Name = "DisplayName",
 				AnchorPoint = vector2(0, 1),
 				Position = fromOffset(50, footerHeight / 2 + 1),
-				Size = udim2(1, -58, 0, 16),
+				Size = fromOffset(tabWidth - 59, 16),
 				TextTruncate = Enum.TextTruncate.AtEnd,
 				ZIndex = 4,
 			})
 			local userName = Text(footer, "@" .. LocalPlayer.Name, 11, "Regular", "SubText", {
 				Name = "Username",
 				Position = fromOffset(50, footerHeight / 2 + 1),
-				Size = udim2(1, -58, 0, 14),
+				Size = fromOffset(tabWidth - 59, 14),
 				TextTruncate = Enum.TextTruncate.AtEnd,
 				ZIndex = 4,
 			})
@@ -7776,7 +7800,6 @@ do
 				local startSize = window.Size
 				local origin = holder.AbsolutePosition - gui.AbsolutePosition + holder.AbsoluteSize / 2
 				window._resizing = handle.Kind
-				window._layoutToken = (window._layoutToken or 0) + 1
 				local nextLayout = 0
 				BeginDrag(input, function(position)
 					local factor = window:GetScale()
@@ -8168,22 +8191,6 @@ function Window:_PinPages()
 	self.Pages.Size = fromOffset(size.X - (self.SidebarCollapsed and 52 or self.TabWidth), size.Y - TOPBAR)
 end
 
-function Window:_HoldLayout(duration)
-	self._layoutToken = (self._layoutToken or 0) + 1
-	local token = self._layoutToken
-	local time = UbunLuaU.Animations and duration / max(UbunLuaU.AnimationSpeed, 0.05) or 0
-	if time <= 0 then
-		self.Pages.Size = fromScale(1, 1)
-		return
-	end
-	self:_PinPages()
-	delay(time, function()
-		if token == self._layoutToken and not self.Destroyed then
-			self.Pages.Size = fromScale(1, 1)
-		end
-	end)
-end
-
 function Window:Maximize(state: boolean?, instant: boolean?)
 	if state == nil then
 		state = not self.Maximized
@@ -8200,7 +8207,7 @@ function Window:Maximize(state: boolean?, instant: boolean?)
 	else
 		self.Size, self._home = self._restore.Size, self._restore.Position
 	end
-	self:_HoldLayout(instant and 0 or 0.35)
+	self.Pages.Size = fromScale(1, 1)
 	Tween(self.Holder, { Size = fromOffset(self.Size.X, self.Size.Y), Position = self._home }, instant and 0 or 0.35)
 	for _, handle in ipairs(self._handles) do
 		handle.Object.Visible = self.Resizable and not state
@@ -8336,7 +8343,7 @@ function Window:SetSize(size)
 		self:Maximize(false)
 	end
 	self.Size = ToVector2(size, self.Size)
-	self:_HoldLayout(0.35)
+	self.Pages.Size = fromScale(1, 1)
 	Tween(self.Holder, { Size = fromOffset(self.Size.X, self.Size.Y) }, 0.35)
 	return self
 end
@@ -8383,7 +8390,7 @@ function Window:SetSidebarCollapsed(collapsed)
 		self:SetSearchOpen(false)
 	end
 	local width, zones, time = self.SidebarCollapsed and 52 or self.TabWidth, self._zones, 0.35
-	self:_HoldLayout(time)
+	self.Pages.Size = fromScale(1, 1)
 	Tween(zones.Left, { Size = udim2(0, width, 1, 0) }, time)
 	Tween(zones.Right, { Position = fromOffset(width, 0), Size = udim2(1, -width, 1, 0) }, time)
 	Tween(zones.Sidebar, { Size = udim2(0, width - 1, 1, -TOPBAR) }, time)
@@ -8391,19 +8398,25 @@ function Window:SetSidebarCollapsed(collapsed)
 	Tween(zones.Rule, { Position = fromOffset(width - 1, 0) }, time)
 	Tween(self._surfaces.Sidebar.Frame, { Size = udim2(0, width, 1, -TOPBAR) }, time)
 	Tween(self._surfaces.Content.Frame, { Position = fromOffset(width, TOPBAR), Size = udim2(1, -width, 1, -TOPBAR) }, time)
-	self._titleRow.Visible = not self.SidebarCollapsed
+	local fade = self.SidebarCollapsed and 1 or 0
+	Tween(self._titleRow, { GroupTransparency = fade }, 0.2)
 	self._searchButton.Visible = not self.SidebarCollapsed and self._searchFrame ~= nil
 	Tween(self._menuButton, {
 		AnchorPoint = vector2(self.SidebarCollapsed and 0.5 or 1, 0.5),
 		Position = self.SidebarCollapsed and fromScale(0.5, 0.5) or udim2(1, -6, 0.5, 0),
 	}, time)
 	for _, label in ipairs(self._playerLabels or {}) do
-		label.Visible = not self.SidebarCollapsed
+		Tween(label, { TextTransparency = fade }, 0.2)
+	end
+	for _, item in self._items or {} do
+		if item.Tabs then
+			item:_Compact(self.SidebarCollapsed, 0.2)
+		end
 	end
 	for _, tab in ipairs(self.Tabs) do
-		tab._label.Visible = not self.SidebarCollapsed
+		Tween(tab._label, { TextTransparency = fade }, 0.2)
 		if tab._initial then
-			tab._initial.Visible = self.SidebarCollapsed
+			Tween(tab._initial, { TextTransparency = 1 - fade }, 0.2)
 		end
 		if tab._icon then
 			Tween(tab._icon, { Position = self.SidebarCollapsed and udim2(0.5, -8, 0.5, 0) or udim2(0, 14, 0.5, 0) }, time)
@@ -8418,8 +8431,16 @@ function Window:AddTab(config, icon)
 	end
 	config = config or {}
 	local index = #self.Tabs + 1
+	local section = config.Section
+	if section and section.Window ~= self then
+		section = nil
+	end
+	self._items = self._items or {}
+	local slot = section and #section.Tabs + 1 or #self._items + 1
 	local tab = setmetatable({
 		Window = self,
+		Section = section,
+		_slot = slot,
 		Title = config.Title or ("Tab " .. index),
 		Index = index,
 		Selected = false,
@@ -8433,8 +8454,8 @@ function Window:AddTab(config, icon)
 		Name = "Tab",
 		Size = udim2(1, 0, 0, TAB_HEIGHT),
 		BackgroundTransparency = 1,
-		LayoutOrder = index,
-		Parent = self.TabList,
+		LayoutOrder = slot,
+		Parent = section and section._body or self.TabList,
 	})
 	Corner(button, 6)
 	Bind(button, { BackgroundColor3 = "TabHover" })
@@ -8459,14 +8480,14 @@ function Window:AddTab(config, icon)
 		tab._initial = Text(button, FirstLetter(tab.Title), 14, "Bold", color, {
 			Size = fromScale(1, 1),
 			TextXAlignment = XALIGN.Center,
-			Visible = self.SidebarCollapsed,
+			TextTransparency = self.SidebarCollapsed and 0 or 1,
 		})
 	end
 	tab._label = Text(button, tab.Title, 14, "Regular", color, {
 		Position = fromOffset(textX, 0),
-		Size = udim2(1, -(textX + 8), 1, 0),
+		Size = udim2(0, self.TabWidth - textX - 25, 1, 0),
 		TextTruncate = Enum.TextTruncate.AtEnd,
-		Visible = not self.SidebarCollapsed,
+		TextTransparency = self.SidebarCollapsed and 1 or 0,
 	})
 
 	local page = Create("ScrollingFrame", {
@@ -8506,6 +8527,12 @@ function Window:AddTab(config, icon)
 	Adopt(button)
 	Adopt(page)
 	insert(self.Tabs, tab)
+	if section then
+		insert(section.Tabs, tab)
+		section:_Resize(0)
+	else
+		insert(self._items, tab)
+	end
 	tab:_Render(true)
 	if not self.SelectedTab then
 		self:SelectTab(tab)
@@ -8515,8 +8542,159 @@ function Window:AddTab(config, icon)
 	return tab
 end
 
-function Window:_LensY(index)
-	return self._listTop + 6 + (TAB_HEIGHT - 16) / 2 + (index - 1) * (TAB_HEIGHT + TAB_GAP) - self.TabList.CanvasPosition.Y
+do
+	local HEADER = 26
+	local TabSection = Class()
+
+	local function Height(section)
+		return HEADER + (section.Opened and #section.Tabs * (TAB_HEIGHT + TAB_GAP) or 0)
+	end
+
+	function Window:_LensY(index)
+		local target = self.Tabs[index]
+		local section = target.Section
+		local y = 0
+		for _, item in self._items do
+			if item == target then
+				y += (TAB_HEIGHT - 16) / 2
+				break
+			elseif item == section then
+				y += section.Opened and HEADER + TAB_GAP + (target._slot - 1) * (TAB_HEIGHT + TAB_GAP) + (TAB_HEIGHT - 16) / 2
+					or (HEADER - 16) / 2
+				break
+			end
+			y += (item.Tabs and Height(item) or TAB_HEIGHT) + TAB_GAP
+		end
+		return self._listTop + 6 + y - self.TabList.CanvasPosition.Y
+	end
+
+	function TabSection:_Resize(time)
+		Tween(self.Frame, { Size = udim2(1, 0, 0, Height(self)) }, time)
+		self._body.Size = udim2(1, 0, 0, max(#self.Tabs * (TAB_HEIGHT + TAB_GAP) - TAB_GAP, 0))
+		local window = self.Window
+		local index = window._lensIndex
+		if index then
+			window._lensToken = (window._lensToken or 0) + 1
+			Tween(window._lens, { Position = fromOffset(11, window:_LensY(index)), Size = fromOffset(3, 16) }, time)
+		end
+	end
+
+	function TabSection:_Compact(collapsed, time)
+		Tween(self._label, { TextTransparency = collapsed and 1 or 0 }, time)
+		if self._chevron then
+			Tween(self._chevron, { Position = collapsed and fromScale(0.5, 0.5) or udim2(1, -14, 0.5, 0) }, time)
+		end
+	end
+
+	function TabSection:SetOpened(opened)
+		opened = opened and true or false
+		if not self.Collapsible or opened == self.Opened then
+			return self
+		end
+		self.Opened = opened
+		Tween(self._chevron, { Rotation = opened and 0 or -90 }, 0.25)
+		self:_Resize(0.25)
+		return self
+	end
+
+	function TabSection:Open()
+		return self:SetOpened(true)
+	end
+
+	function TabSection:Close()
+		return self:SetOpened(false)
+	end
+
+	function TabSection:Toggle()
+		return self:SetOpened(not self.Opened)
+	end
+
+	function TabSection:SetTitle(text)
+		self.Title = text
+		self._label.Text = text
+		return self
+	end
+
+	function TabSection:AddTab(config, icon)
+		if type(config) == "string" then
+			config = { Title = config, Icon = icon }
+		end
+		config = clone(config or {})
+		config.Section = self
+		return self.Window:AddTab(config)
+	end
+
+	function TabSection:AddSettingsTab(config)
+		config = clone(config or {})
+		config.Section = self
+		return self.Window:AddSettingsTab(config)
+	end
+
+	function TabSection:SelectTab(tab)
+		if type(tab) == "number" then
+			tab = self.Tabs[tab]
+		end
+		if tab and tab.Section == self then
+			self.Window:SelectTab(tab)
+		end
+		return self
+	end
+
+	function Window:CreateTabSection(name, opts)
+		opts = opts or {}
+		self._items = self._items or {}
+		local collapsible = opts.Collapsible ~= false
+		local section = setmetatable({
+			Window = self,
+			Title = name or "Section",
+			Collapsible = collapsible,
+			Opened = not collapsible or opts.Opened ~= false,
+			Tabs = {},
+		}, TabSection)
+
+		local frame = Create("Frame", {
+			Name = "TabSection",
+			BackgroundTransparency = 1,
+			ClipsDescendants = true,
+			Size = udim2(1, 0, 0, HEADER),
+			LayoutOrder = #self._items + 1,
+			Parent = self.TabList,
+		})
+		local header = Create("TextButton", {
+			Name = "Header",
+			BackgroundTransparency = 1,
+			Size = udim2(1, 0, 0, HEADER),
+			Parent = frame,
+		})
+		section._label = Text(header, section.Title, 11, "Bold", "SubText", {
+			Position = fromOffset(8, 0),
+			Size = udim2(0, self.TabWidth - 49, 1, 0),
+			TextTruncate = Enum.TextTruncate.AtEnd,
+			TextTransparency = self.SidebarCollapsed and 1 or 0,
+		})
+		if collapsible then
+			section._chevron = Icon("ChevronDown", header, 12, "SubText", {
+				AnchorPoint = vector2(0.5, 0.5),
+				Position = self.SidebarCollapsed and fromScale(0.5, 0.5) or udim2(1, -14, 0.5, 0),
+				Rotation = section.Opened and 0 or -90,
+			})
+			header.Activated:Connect(function()
+				section:Toggle()
+			end)
+		end
+		local body = Create("Frame", {
+			Name = "Body",
+			BackgroundTransparency = 1,
+			Position = fromOffset(0, HEADER + TAB_GAP),
+			Size = udim2(1, 0, 0, 0),
+			Parent = frame,
+		})
+		List(body, TAB_GAP)
+		section.Frame, section._body = frame, body
+		Adopt(frame)
+		insert(self._items, section)
+		return section
+	end
 end
 
 function Window:_MoveLens(index: number, instant: boolean?)
@@ -8555,7 +8733,7 @@ function Window:SelectTab(tab)
 	end
 	local previous = self.SelectedTab
 	self.SelectedTab = tab
-	local direction = (previous and previous.Index > tab.Index) and -1 or 1
+	local direction = (previous and self:_LensY(previous.Index) > self:_LensY(tab.Index)) and -1 or 1
 	if previous then
 		previous.Selected = false
 		previous.Page.Visible = false
@@ -9577,7 +9755,7 @@ do
 	function Window:AddSettingsTab(config)
 		config = config or {}
 		local window = self
-		local tab = self:AddTab({ Title = config.Title or "Settings", Icon = config.Icon })
+		local tab = self:AddTab({ Title = config.Title or "Settings", Icon = config.Icon, Section = config.Section })
 
 		local themes = tab:AddSection("Theme")
 		local themePicker = themes:AddDropdown("UbunLuaUTheme", {
