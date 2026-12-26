@@ -8410,7 +8410,7 @@ function Window:SetSidebarCollapsed(collapsed)
 	end
 	for _, item in self._items or {} do
 		if item.Tabs then
-			item:_Compact(self.SidebarCollapsed, 0.2)
+			item:_Compact(self.SidebarCollapsed, 0.35)
 		end
 	end
 	for _, tab in ipairs(self.Tabs) do
@@ -8485,7 +8485,7 @@ function Window:AddTab(config, icon)
 	end
 	tab._label = Text(button, tab.Title, 14, "Regular", color, {
 		Position = fromOffset(textX, 0),
-		Size = udim2(0, self.TabWidth - textX - 25, 1, 0),
+		Size = udim2(0, self.TabWidth - textX - (section and 37 or 25), 1, 0),
 		TextTruncate = Enum.TextTruncate.AtEnd,
 		TextTransparency = self.SidebarCollapsed and 1 or 0,
 	})
@@ -8543,7 +8543,7 @@ function Window:AddTab(config, icon)
 end
 
 do
-	local HEADER = 26
+	local HEADER, INDENT = 26, 12
 	local TabSection = Class()
 
 	local function Height(section)
@@ -8568,37 +8568,39 @@ do
 		return self._listTop + 6 + y - self.TabList.CanvasPosition.Y
 	end
 
-	local function Places(section, collapsed)
-		if collapsed then
-			if section.Collapsible then
-				return udim2(0.5, -7, 0.5, 0), udim2(0.5, 10, 0.5, 0)
+	function Window:_MarkSections(time)
+		local selected = self.SelectedTab
+		local hidden = false
+		for _, item in self._items or {} do
+			if item.Tabs then
+				item._active = not item.Opened and selected ~= nil and selected.Section == item
+				hidden = hidden or (item._active and not self.SidebarCollapsed)
+				Refresh(item._label, time)
 			end
-			return fromScale(0.5, 0.5)
 		end
-		if section.Collapsible then
-			return udim2(1, -36, 0.5, 0), udim2(1, -14, 0.5, 0)
-		end
-		return udim2(1, -14, 0.5, 0)
+		Tween(self._lens, { BackgroundTransparency = hidden and 1 or 0 }, time)
 	end
 
 	function TabSection:_Resize(time)
-		self._count.Text = tostring(#self.Tabs)
 		Tween(self.Frame, { Size = udim2(1, 0, 0, Height(self)) }, time)
-		self._body.Size = udim2(1, 0, 0, max(#self.Tabs * (TAB_HEIGHT + TAB_GAP) - TAB_GAP, 0))
+		self._body.Size = udim2(1, -self._indent, 0, max(#self.Tabs * (TAB_HEIGHT + TAB_GAP) - TAB_GAP, 0))
 		local window = self.Window
 		local index = window._lensIndex
 		if index then
 			window._lensToken = (window._lensToken or 0) + 1
 			Tween(window._lens, { Position = fromOffset(11, window:_LensY(index)), Size = fromOffset(3, 16) }, time)
 		end
+		window:_MarkSections(time)
 	end
 
 	function TabSection:_Compact(collapsed, time)
+		local indent = collapsed and 0 or INDENT
 		Tween(self._label, { TextTransparency = collapsed and 1 or 0 }, time)
-		local badge, chevron = Places(self, collapsed)
-		Tween(self._badge, { Position = badge }, time)
+		Tween(self._body, { Position = fromOffset(indent, HEADER + TAB_GAP) }, time)
+		self._indent = indent
+		self:_Resize(time)
 		if self._chevron then
-			Tween(self._chevron, { Position = chevron }, time)
+			Tween(self._chevron, { Position = collapsed and fromScale(0.5, 0.5) or udim2(1, -14, 0.5, 0) }, time)
 		end
 	end
 
@@ -8682,31 +8684,18 @@ do
 			Size = udim2(1, 0, 0, HEADER),
 			Parent = frame,
 		})
-		section._label = Text(header, section.Title, 11, "Bold", "SubText", {
-			Position = fromOffset(8, 0),
-			Size = udim2(0, self.TabWidth - 74, 1, 0),
+		section._label = Text(header, section.Title, 11, "Bold", function()
+			return section._active and Theme.Accent or Theme.SubText
+		end, {
+			Position = fromOffset(14, 0),
+			Size = udim2(0, self.TabWidth - 49, 1, 0),
 			TextTruncate = Enum.TextTruncate.AtEnd,
 			TextTransparency = self.SidebarCollapsed and 1 or 0,
-		})
-		local badgePosition, chevronPosition = Places(section, self.SidebarCollapsed)
-		local badge = Create("Frame", {
-			Name = "Count",
-			AnchorPoint = vector2(0.5, 0.5),
-			Position = badgePosition,
-			Size = fromOffset(18, 14),
-			Parent = header,
-		})
-		Corner(badge, PILL)
-		Bind(badge, { BackgroundColor3 = "ElementHover" })
-		section._badge = badge
-		section._count = Text(badge, "0", 10, "Bold", "SubText", {
-			Size = fromScale(1, 1),
-			TextXAlignment = XALIGN.Center,
 		})
 		if collapsible then
 			section._chevron = Icon("ChevronDown", header, 12, "SubText", {
 				AnchorPoint = vector2(0.5, 0.5),
-				Position = chevronPosition,
+				Position = self.SidebarCollapsed and fromScale(0.5, 0.5) or udim2(1, -14, 0.5, 0),
 				Rotation = section.Opened and 0 or -90,
 			})
 			header.Activated:Connect(function()
@@ -8716,11 +8705,20 @@ do
 		local body = Create("Frame", {
 			Name = "Body",
 			BackgroundTransparency = 1,
-			Position = fromOffset(0, HEADER + TAB_GAP),
+			Position = fromOffset(self.SidebarCollapsed and 0 or INDENT, HEADER + TAB_GAP),
 			Size = udim2(1, 0, 0, 0),
 			Parent = frame,
 		})
 		List(body, TAB_GAP)
+		section._indent = self.SidebarCollapsed and 0 or INDENT
+		local guide = Create("Frame", {
+			Name = "Guide",
+			Position = fromOffset(4, HEADER + TAB_GAP),
+			Size = udim2(0, 1, 1, -(HEADER + TAB_GAP)),
+			BackgroundTransparency = 0.65,
+			Parent = frame,
+		})
+		Bind(guide, { BackgroundColor3 = "SubText" })
 		section.Frame, section._body = frame, body
 		Adopt(frame)
 		insert(self._items, section)
@@ -8774,6 +8772,7 @@ function Window:SelectTab(tab)
 	tab:_Render()
 	self._lens.Visible = true
 	self:_MoveLens(tab.Index, previous == nil)
+	self:_MarkSections(0.2)
 	self:_ShowPage(tab.Page, direction, previous and previous.Page)
 
 	self:_ShowTitle(tab.Title, direction, previous ~= nil)
