@@ -8122,9 +8122,14 @@ do
 		if self.Destroyed then
 			return self
 		end
+		local wasHidden = not self.Visible
 		self.Visible = true
 		self.Holder.Position = self._home
-		Settle(self)
+		if wasHidden then
+			Fade(self)
+		elseif not self._fadeJob then
+			Settle(self)
+		end
 		self:_UpdateToggleButton()
 		return self
 	end
