@@ -1686,6 +1686,27 @@ local function BuildTheme(name)
 		Theme.ElementBorder = dark and element:Lerp(BLACK, 0.4) or element:Lerp(text, 0.12)
 		Theme.Track = element:Lerp(text, 0.2)
 	end
+	if explicit.Background then
+		local element = (explicit.Element or overrides.Element) and Theme.Element or bg:Lerp(text, 0.045)
+		local derived = {
+			Element = element,
+			ElementHover = element:Lerp(text, 0.05),
+			ElementBorder = dark and element:Lerp(BLACK, 0.4) or element:Lerp(text, 0.12),
+			Track = element:Lerp(text, 0.2),
+			ToggleBorder = element:Lerp(text, 0.1),
+			Notification = bg:Lerp(text, 0.05),
+			Input = dark and bg:Lerp(BLACK, 0.18) or bg:Lerp(WHITE, 0.8),
+			InputBorder = dark and bg:Lerp(BLACK, 0.35) or bg:Lerp(text, 0.18),
+			Divider = dark and bg:Lerp(BLACK, 0.3) or bg:Lerp(text, 0.1),
+			Border = dark and bg:Lerp(BLACK, 0.5) or bg:Lerp(text, 0.2),
+			TabHover = bg:Lerp(text, 0.05),
+		}
+		for key, value in derived do
+			if not explicit[key] and not overrides[key] then
+				Theme[key] = value
+			end
+		end
+	end
 	if overrides.Text then
 		Theme.SubText = text:Lerp(bg, 0.35)
 		Theme.Placeholder = text:Lerp(bg, 0.55)
@@ -8582,7 +8603,9 @@ do
 	end
 
 	function TabSection:_Resize(time)
-		Tween(self.Frame, { Size = udim2(1, 0, 0, Height(self)) }, time)
+		local height = Height(self)
+		Tween(self.Frame, { Size = udim2(1, 0, 0, height) }, time)
+		Tween(self._guide, { Size = fromOffset(1, max(height - HEADER - TAB_GAP * 2 - FOOT - INSET * 2, 0)) }, time)
 		self._body.Size = udim2(1, -self._indent, 0, max(#self.Tabs * (TAB_HEIGHT + TAB_GAP) - TAB_GAP, 0))
 		local window = self.Window
 		local index = window._lensIndex
@@ -8714,11 +8737,12 @@ do
 		local guide = Create("Frame", {
 			Name = "Guide",
 			Position = fromOffset(4, HEADER + TAB_GAP + INSET),
-			Size = udim2(0, 1, 1, -(HEADER + TAB_GAP * 2 + FOOT + INSET * 2)),
+			Size = fromOffset(1, 0),
 			BackgroundTransparency = 0.5,
 			Parent = frame,
 		})
-		Bind(guide, { BackgroundColor3 = "SubText" })
+		Bind(guide, { BackgroundColor3 = "Accent" })
+		section._guide = guide
 		Create("UIGradient", {
 			Rotation = 90,
 			Transparency = NumberSequence.new({
