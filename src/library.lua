@@ -6235,13 +6235,6 @@ function Container:AddDivider()
 		LayoutOrder = NextOrder(self),
 		Parent = self.Holder,
 	})
-	local line = Create("Frame", {
-		AnchorPoint = vector2(0, 0.5),
-		Position = udim2(0, 4, 0.5, 0),
-		Size = udim2(1, -8, 0, 1),
-		Parent = frame,
-	})
-	Bind(line, { BackgroundColor3 = "Divider" })
 	local object = {
 		Frame = frame,
 		Destroy = function()
@@ -8067,14 +8060,9 @@ do
 		if self.Destroyed then
 			return self
 		end
-		local wasHidden = not self.Visible
 		self.Visible = true
 		self.Holder.Position = self._home
-		if wasHidden then
-			Fade(self)
-		elseif not self._fadeJob then
-			Settle(self)
-		end
+		Settle(self)
 		self:_UpdateToggleButton()
 		return self
 	end
