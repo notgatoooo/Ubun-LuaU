@@ -2138,7 +2138,8 @@ do
 		local active, m, isShown = HoverActive, LastMouse, IsShown
 		for gui, leave in active do
 			local p, s = gui.AbsolutePosition, gui.AbsoluteSize
-			if not gui.Parent or not isShown(gui) or m.X < p.X or m.Y < p.Y or m.X > p.X + s.X or m.Y > p.Y + s.Y then
+			local x, y = m.X, m.Y
+			if not gui.Parent or x < p.X or y < p.Y or x > p.X + s.X or y > p.Y + s.Y or not isShown(gui) then
 				leave()
 			end
 		end
@@ -2320,11 +2321,13 @@ do
 	end)
 
 	Connect(UserInputService.InputChanged, function(input)
-		if input.UserInputType == INPUT.MouseMovement then
-			LastMouse = vector2(input.Position.X, input.Position.Y)
+		local mouse = input.UserInputType == INPUT.MouseMovement
+		if mouse then
+			local position = input.Position
+			LastMouse = vector2(position.X, position.Y)
 		end
 		local drag = ActiveDrag
-		if drag and drag.Move and ((drag.Mouse and input.UserInputType == INPUT.MouseMovement) or input == drag.Input) then
+		if drag and drag.Move and ((drag.Mouse and mouse) or input == drag.Input) then
 			drag.Move(input.Position)
 		end
 	end)
@@ -5393,9 +5396,10 @@ do
 
 	local lastRainbow = 0
 	function RainbowTick(dt)
-		local any, emit = false, clock() - lastRainbow > 1 / 30
+		local now = clock()
+		local any, emit = false, now - lastRainbow > 1 / 30
 		if emit then
-			lastRainbow = clock()
+			lastRainbow = now
 		end
 		for picker in Pickers do
 			if picker.Rainbow and picker.Frame.Parent then
@@ -7621,8 +7625,16 @@ do
 			ZIndex = 3,
 			Parent = sidebar,
 		})
-		Padding(tabList, 6, 8, 8, 8)
-		List(tabList, TAB_GAP)
+		local rows = Create("Frame", {
+			Name = "Rows",
+			BackgroundTransparency = 1,
+			Size = udim2(1, 0, 0, 0),
+			AutomaticSize = AUTO.Y,
+			Parent = tabList,
+		})
+		Padding(rows, 6, 8, 8, 8)
+		List(rows, TAB_GAP)
+		window._rows = rows
 
 		local lens = Create("Frame", {
 			Name = "Selection",
@@ -7630,15 +7642,10 @@ do
 			Size = fromOffset(3, 16),
 			ZIndex = 2,
 			Visible = false,
-			Parent = sidebar,
+			Parent = tabList,
 		})
 		Corner(lens, 2)
 		Bind(lens, { BackgroundColor3 = "Accent" })
-		tabList:GetPropertyChangedSignal("CanvasPosition"):Connect(function()
-			if window._lensIndex then
-				Set(lens, { Position = fromOffset(11, window:_LensY(window._lensIndex)) })
-			end
-		end)
 
 		if footerHeight > 0 then
 			local footer = Create("Frame", {
@@ -8394,9 +8401,6 @@ function Window:SetSearchOpen(open)
 	local footer = self.PlayerCard and 56 or 0
 	Tween(self._searchFrame, { Position = fromOffset(8, self.SearchOpen and 8 or -38) }, 0.3)
 	Tween(self.TabList, { Position = fromOffset(0, self._listTop), Size = udim2(1, 0, 1, -(self._listTop + footer)) }, 0.3)
-	if self._lensIndex then
-		Tween(self._lens, { Position = fromOffset(11, self:_LensY(self._lensIndex)) }, 0.3)
-	end
 	if self.SearchOpen then
 		self.SearchBox:CaptureFocus()
 	else
@@ -8476,7 +8480,7 @@ function Window:AddTab(config, icon)
 		Size = udim2(1, 0, 0, TAB_HEIGHT),
 		BackgroundTransparency = 1,
 		LayoutOrder = slot,
-		Parent = section and section._body or self.TabList,
+		Parent = section and section._body or self._rows,
 	})
 	Corner(button, 6)
 	Bind(button, { BackgroundColor3 = "TabHover" })
@@ -8586,7 +8590,7 @@ do
 			end
 			y += (item.Tabs and Height(item) or TAB_HEIGHT) + TAB_GAP
 		end
-		return self._listTop + 6 + y - self.TabList.CanvasPosition.Y
+		return 6 + y
 	end
 
 	function Window:_MarkSections(time)
@@ -8699,7 +8703,7 @@ do
 			ClipsDescendants = true,
 			Size = udim2(1, 0, 0, HEADER),
 			LayoutOrder = #self._items + 1,
-			Parent = self.TabList,
+			Parent = self._rows,
 		})
 		local header = Create("TextButton", {
 			Name = "Header",
@@ -10395,7 +10399,8 @@ do
 				over, kind = true, window._resizing
 				break
 			end
-			if window.Visible and window.Holder.Visible then
+			local visible = window.Visible and window.Holder.Visible
+			if visible then
 				for index = #window._handles, 1, -1 do
 					local handle = window._handles[index]
 					if Inside(handle.Object, point) then
@@ -10407,7 +10412,7 @@ do
 					break
 				end
 			end
-			if (window.Visible and window.Holder.Visible and Inside(window.Main, point)) or Inside(window.ToggleButton, point) then
+			if (visible and Inside(window.Main, point)) or Inside(window.ToggleButton, point) then
 				over = true
 				break
 			end
