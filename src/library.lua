@@ -2238,13 +2238,32 @@ local function Field(instance, isActive, focusBox)
 end
 
 local function FitLabels(element, control, gap: number?)
+	local applied, previous, changedAt, queued = nil, nil, 0, false
 	local function fit()
 		local width = control.AbsoluteSize.X / max(element.Window:GetScale(), 0.01)
-		if width > 0 then
-			element.Labels.Size = udim2(1, -floor(width + (gap or 12) + 0.5), 0, 0)
+		if width <= 0 then
+			return
 		end
+		local offset = floor(width + (gap or 12) + 0.5)
+		if applied and math.abs(offset - applied) <= 1 then
+			return
+		end
+		if previous and math.abs(offset - previous) <= 1 and offset < applied and clock() - changedAt < 0.5 then
+			return
+		end
+		previous, applied, changedAt = applied, offset, clock()
+		element.Labels.Size = udim2(1, -offset, 0, 0)
 	end
-	control:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
+	control:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+		if queued then
+			return
+		end
+		queued = true
+		task.delay(0, function()
+			queued = false
+			fit()
+		end)
+	end)
 	fit()
 end
 
