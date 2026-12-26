@@ -36,6 +36,7 @@ local Window = UbunLuaU:CreateWindow({
 })
 
 -- Window:AddTab({ Title, Icon }) -> Tab. Adds a sidebar page. Tabs and sections share all the Add... functions.
+-- This one sits outside any tab section.
 local Home = Window:AddTab({ Title = "Home" })
 
 -- AddGUI(opts) -> Greeting. Avatar card with a greeting by time and special day.
@@ -135,7 +136,12 @@ Home:AddDivider()
 -- AddLabel(text, { Color, Center }) -> Label. Plain or rich text. Label:SetText(text) changes it.
 local status = Home:AddLabel("Status: <b>idle</b>")
 
-local Controls = Window:AddTab({ Title = "Controls" })
+-- Window:CreateTabSection(name, { Opened, Collapsible }) -> TabSection. Collapsible group of tabs in the sidebar.
+-- Both options default to true. TabSection has AddTab, AddSettingsTab, SelectTab(tab or number),
+-- Open, Close, Toggle, SetOpened(bool) and SetTitle(text). It is optional.
+local Elements = Window:CreateTabSection("Elements", { Opened = true })
+
+local Controls = Elements:AddTab({ Title = "Controls" })
 
 -- Tab:AddSection(title, opts) -> Section. Groups elements.
 -- opts: Description, Opened (false = starts closed), Collapsible, Boxed (false = separate cards).
@@ -205,7 +211,7 @@ local inputs = Controls:AddSection("Inputs", { Opened = false })
 inputs:AddInput("Message", { Title = "Message", Placeholder = "type something", MaxLength = 32, Callback = print })
 inputs:AddInput("Amount", { Title = "Amount", Description = "1 to 100", Numeric = true, Min = 1, Max = 100, Finished = true, Default = "10", Callback = print })
 
-local Selection = Window:AddTab({ Title = "Selection" })
+local Selection = Elements:AddTab({ Title = "Selection" })
 
 -- AddDropdown(flag, opts) -> Dropdown. List to pick from.
 -- opts: Title, Description, Values, Default, Multi, AllowNull, Placeholder, Search, CloseOnSelect, Callback(value).
@@ -280,7 +286,7 @@ Selection:AddColorPicker("EspColor", {
 	end,
 })
 
-local More = Window:AddTab({ Title = "More" })
+local More = Elements:AddTab({ Title = "More" })
 
 -- AddTeamDropdown(flag, opts) -> Dropdown. Server teams with their colours. opts: Title, Description, Callback(team).
 More:AddTeamDropdown("Team", {
@@ -742,6 +748,7 @@ MORE FUNCTIONS (not used above)
 Window
   Window:Show() / Hide() / Toggle()        show, hide or switch the window
   Window:GetScale()                        current interface scale
+  Window:CreateTabSection(name, opts)      group of sidebar tabs
   Window:ResetSettings()                   back to the starting look and behaviour
   Window:SetToggleButtonVisible(bool)      show or hide the Open UI button
   Window:Destroy()                         removes this window
