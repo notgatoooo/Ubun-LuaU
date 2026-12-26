@@ -6228,16 +6228,35 @@ function Container:AddLabel(text, opts)
 end
 
 function Container:AddDivider()
+	local boxes = self._boxes
 	local frame = Create("Frame", {
 		Name = "Divider",
 		BackgroundTransparency = 1,
 		Size = udim2(1, 0, 0, 12),
 		LayoutOrder = NextOrder(self),
-		Parent = self.Holder,
+		Parent = boxes and self.Inner or self.Holder,
 	})
+	local box = boxes and self:_AddBox(frame)
 	local object = {
 		Frame = frame,
 		Destroy = function()
+			for index, entry in ipairs(boxes or {}) do
+				if entry.Frame == box then
+					local previous = boxes[index - 1].Frame
+					for _, child in ipairs(box:GetChildren()) do
+						if child:IsA("GuiObject") then
+							child.Parent = previous
+						end
+					end
+					if self.Holder == box then
+						self.Holder = previous
+					end
+					remove(boxes, index)
+					box:Destroy()
+					self:_QueueSeparators()
+					break
+				end
+			end
 			frame:Destroy()
 		end,
 	}
@@ -6930,26 +6949,58 @@ function Tab:AddSection(title, opts)
 		AutomaticSize = AUTO.Y,
 		Parent = content,
 	})
+	section.Frame, section.Content, section.Inner = frame, content, inner
 	if section.Boxed then
-		inner.BackgroundTransparency = 0
-		Corner(inner, 12)
-		Stroke(inner, "ElementBorder")
-		Bind(inner, { BackgroundColor3 = "Element" })
-		BindAlpha(inner, "BackgroundTransparency", function()
-			return clamp(Theme.ElementTransparency + Clearness() * 0.6, 0, 0.95)
-		end)
 		List(inner, 0)
+		section._boxes = {}
+		local box = section:_AddBox()
+		section._empty = Text(box, "Nobody here but us chickens!", 13, "Regular", "SubText", {
+			Size = udim2(1, 0, 0, 44),
+			TextWrapped = true,
+			TextXAlignment = XALIGN.Center,
+			LayoutOrder = 2147483647,
+		})
 	else
 		List(inner, 8)
+		Container._Chickens(inner)
+		section.Holder = inner
 	end
-
-	Container._Chickens(inner, nil, section.Boxed and function()
-		section:_QueueSeparators()
-	end or nil)
-	section.Frame, section.Content, section.Holder = frame, content, inner
 	insert(self._sections, section)
 	Adopt(frame)
 	return section
+end
+
+function Section:_AddBox(spacer)
+	local box = Create("Frame", {
+		Name = "Box",
+		Size = udim2(1, 0, 0, 0),
+		AutomaticSize = AUTO.Y,
+		LayoutOrder = NextOrder(self),
+		Parent = self.Inner,
+	})
+	Corner(box, 12)
+	Stroke(box, "ElementBorder")
+	Bind(box, { BackgroundColor3 = "Element" })
+	BindAlpha(box, "BackgroundTransparency", function()
+		return clamp(Theme.ElementTransparency + Clearness() * 0.6, 0, 0.95)
+	end)
+	List(box, 0)
+
+	local function queue()
+		self:_QueueSeparators()
+	end
+	box.ChildAdded:Connect(function(child)
+		if child:IsA("GuiObject") then
+			child:GetPropertyChangedSignal("Visible"):Connect(queue)
+			queue()
+		end
+	end)
+	box.ChildRemoved:Connect(queue)
+
+	insert(self._boxes, { Frame = box, Spacer = spacer })
+	self.Holder = box
+	Adopt(box)
+	return box
 end
 
 function Section:_UpdateSeparators()
@@ -6962,36 +7013,47 @@ function Section:_UpdateSeparators()
 		owners[element.Frame] = element
 	end
 
-	local visible = {}
-	for _, child in ipairs(self.Holder:GetChildren()) do
-		if child:IsA("GuiObject") and child.Visible then
-			insert(visible, child)
+	local shown = false
+	for _, box in ipairs(self._boxes) do
+		local visible = {}
+		for _, child in ipairs(box.Frame:GetChildren()) do
+			if child:IsA("GuiObject") and child.Visible and child ~= self._empty then
+				insert(visible, child)
+			end
 		end
-	end
-	table.sort(visible, function(a, b)
-		return a.LayoutOrder < b.LayoutOrder
-	end)
+		table.sort(visible, function(a, b)
+			return a.LayoutOrder < b.LayoutOrder
+		end)
 
-	local count = #visible
-	for index, child in ipairs(visible) do
-		local element = owners[child]
-		if element then
-			local above = visible[index - 1]
-			local below = visible[index + 1]
-			local joinedAbove = above ~= nil and owners[above] ~= nil
-			local joinedBelow = below ~= nil and owners[below] ~= nil
+		local count = #visible
+		for index, child in ipairs(visible) do
+			local element = owners[child]
+			if element then
+				element._separator.Visible = index > 1
 
-			element._separator.Visible = joinedAbove
-
-			local top = joinedAbove and 0 or 12
-			local bottom = joinedBelow and 0 or 12
-			if element._edgeTop ~= top or element._edgeBottom ~= bottom then
-				element._edgeTop, element._edgeBottom = top, bottom
-				Element._Edges(element._corner, top, bottom)
-				if element._lockCorner then
-					Element._Edges(element._lockCorner, top, bottom)
+				local top = index == 1 and 12 or 0
+				local bottom = index == count and 12 or 0
+				if element._edgeTop ~= top or element._edgeBottom ~= bottom then
+					element._edgeTop, element._edgeBottom = top, bottom
+					Element._Edges(element._corner, top, bottom)
+					if element._lockCorner then
+						Element._Edges(element._lockCorner, top, bottom)
+					end
 				end
 			end
+		end
+
+		box.Frame.Visible = count > 0
+		if box.Spacer then
+			box.Spacer.Visible = shown and count > 0
+		end
+		shown = shown or count > 0
+	end
+
+	if self._empty then
+		self._empty.Visible = not shown
+		if not shown then
+			self._boxes[1].Frame.Visible = true
 		end
 	end
 end
@@ -7016,7 +7078,7 @@ function Section:SetOpened(state)
 	self._token += 1
 	local token = self._token
 	local content = self.Content
-	local height = floor(self.Holder.AbsoluteSize.Y / self.Window:GetScale() + 0.5) + 2
+	local height = floor(self.Inner.AbsoluteSize.Y / self.Window:GetScale() + 0.5) + 2
 	content.AutomaticSize = AUTO.None
 	if state then
 		content.Size = udim2(1, 0, 0, 0)
