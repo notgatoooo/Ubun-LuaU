@@ -9344,6 +9344,7 @@ do
 			makefolder = { "makefolder", "make_folder", "createfolder" },
 			listfiles = { "listfiles", "list_files" },
 			delfile = { "delfile", "deletefile", "delete_file" },
+			delfolder = { "delfolder", "deletefolder", "delete_folder" },
 		} do
 			for _, source in ipairs(sources) do
 				for _, name in ipairs(names) do
@@ -9494,7 +9495,64 @@ do
 		return nil
 	end
 
-	function File.Write(path, data)
+	local repaired = false
+
+	local function snapshot(folder, files, folders)
+		local ok, entries = call(FS.listfiles, folder)
+		if not ok or type(entries) ~= "table" then
+			return false
+		end
+		insert(folders, folder)
+		for _, entry in ipairs(entries) do
+			local name = tostring(entry):match("([^/\\]+)[/\\]*$")
+			if not name then
+				return false
+			end
+			local path = folder .. "/" .. name
+			local folderOk, isDirectory = call(FS.isfolder, path)
+			if not folderOk then
+				return false
+			end
+			if isDirectory then
+				if not snapshot(path, files, folders) then
+					return false
+				end
+			else
+				local readOk, content = call(FS.readfile, path)
+				if not readOk or type(content) ~= "string" then
+					return false
+				end
+				files[path] = content
+			end
+		end
+		return true
+	end
+
+	local function repair(root)
+		if repaired or not (FS.delfolder and FS.makefolder and FS.writefile) then
+			return false
+		end
+		local files, folders = {}, {}
+		if not snapshot(root, files, folders) then
+			return false
+		end
+		repaired = true
+		for path, content in files do
+			Session.Set(path, content)
+		end
+		call(FS.delfolder, root)
+		for _, folder in ipairs(folders) do
+			makeFolders(folder .. "/")
+		end
+		for path, content in files do
+			if tryWrite(path, content) then
+				Session.Set(path, nil)
+			end
+		end
+		return true
+	end
+
+	local function writeAny(path, data)
 		local list = candidates(path)
 		local safe = safePath(path)
 		local firstError
@@ -9523,8 +9581,18 @@ do
 				firstError = firstError or err
 			end
 		end
-		Session.Set(path, data)
 		return false, firstError
+	end
+
+	function File.Write(path, data)
+		local ok, err = writeAny(path, data)
+		if not ok and repair(safePath(UbunLuaU.Folder)) then
+			ok, err = writeAny(path, data)
+		end
+		if not ok then
+			Session.Set(path, data)
+		end
+		return ok, err
 	end
 
 	function File.Delete(path)
