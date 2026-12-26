@@ -9316,79 +9316,237 @@ UbunLuaU.Unload = UbunLuaU.Destroy
 
 do
 	local File = {}
-	local flat = false
+	local FS = {}
+
+	do
+		local sources = {}
+		for _, getter in ipairs({ getfenv, getgenv }) do
+			local ok, env = pcall(getter)
+			if ok and type(env) == "table" then
+				insert(sources, env)
+			end
+		end
+		for _, env in ipairs(clone(sources)) do
+			for _, space in ipairs({ "filesystem", "syn", "fluxus" }) do
+				local ok, lib = pcall(function()
+					return env[space]
+				end)
+				if ok and type(lib) == "table" then
+					insert(sources, lib)
+				end
+			end
+		end
+		for key, names in {
+			writefile = { "writefile", "write_file" },
+			readfile = { "readfile", "read_file" },
+			appendfile = { "appendfile", "append_file" },
+			isfolder = { "isfolder", "is_folder" },
+			makefolder = { "makefolder", "make_folder", "createfolder" },
+			listfiles = { "listfiles", "list_files" },
+			delfile = { "delfile", "deletefile", "delete_file" },
+		} do
+			for _, source in ipairs(sources) do
+				for _, name in ipairs(names) do
+					local ok, fn = pcall(function()
+						return source[name]
+					end)
+					if not FS[key] and ok and type(fn) == "function" then
+						FS[key] = fn
+					end
+				end
+			end
+		end
+	end
+
+	local Session = { Data = {} }
+	pcall(function()
+		local env = getgenv()
+		env.__UbunLuaUFiles = env.__UbunLuaUFiles or {}
+		Session.Data = env.__UbunLuaUFiles
+	end)
+
+	function Session.Get(path)
+		if Session.Data[path] then
+			return Session.Data[path]
+		end
+		local ok, data = pcall(function()
+			return game:GetService("TeleportService"):GetTeleportSetting("UbunFS:" .. path)
+		end)
+		return ok and type(data) == "string" and data ~= "" and data or nil
+	end
+
+	function Session.Set(path, data)
+		Session.Data[path] = data
+		pcall(function()
+			game:GetService("TeleportService"):SetTeleportSetting("UbunFS:" .. path, data)
+		end)
+	end
+	local foldersWork = true
 
 	local function call(fn, ...)
 		if type(fn) ~= "function" then
-			return false
+			return false, "function not available"
 		end
 		return pcall(fn, ...)
+	end
+
+	local function safePath(path)
+		local parts = {}
+		for part in string.gmatch(path, "[^/\\]+") do
+			part = part:gsub("[^%w%-_%.]", "_"):gsub("%.%.+", "_"):gsub("%.+$", "")
+			insert(parts, part ~= "" and part:sub(1, 64) or "_")
+		end
+		return table.concat(parts, "/")
 	end
 
 	local function flatten(path)
 		return (string.gsub(path, "[/\\]", "_"))
 	end
 
+	local function candidates(path)
+		local list, seen = {}, {}
+		local function add(p)
+			if not seen[p] then
+				seen[p] = true
+				insert(list, p)
+			end
+		end
+		local safe = safePath(path)
+		local txt = safe:gsub("%.json$", ".txt")
+		add(safe)
+		add(flatten(safe))
+		add(txt)
+		add(flatten(txt))
+		add(path)
+		add(flatten(path))
+		local dir, file = path:match("^(.*/)([^/]+)$")
+		if dir then
+			local spaced = dir .. file:gsub("_", " ")
+			add(spaced)
+			add(flatten(spaced))
+		end
+		return list
+	end
+
+	local function rawRead(path)
+		local ok, data = call(FS.readfile, path)
+		return ok and type(data) == "string" and data ~= "" and data or nil
+	end
+
+	local function makeFolders(path)
+		local built = ""
+		for part in string.gmatch(path, "([^/]+)/") do
+			built = built == "" and part or built .. "/" .. part
+			local ok, exists = call(FS.isfolder, built)
+			if not (ok and exists) then
+				call(FS.makefolder, built)
+			end
+		end
+	end
+
+	local function tryWrite(path, data)
+		local ok, err = call(FS.writefile, path, data)
+		local readOk, stored = call(FS.readfile, path)
+		if readOk and stored == data then
+			return true
+		end
+		if type(FS.appendfile) == "function" then
+			call(FS.delfile, path)
+			call(FS.appendfile, path, data)
+			readOk, stored = call(FS.readfile, path)
+			if readOk and stored == data then
+				return true
+			end
+		end
+		return false, not ok and tostring(err) or "write did not persist"
+	end
+
+	local function erase(path)
+		if not rawRead(path) then
+			return true
+		end
+		call(FS.delfile, path)
+		if rawRead(path) then
+			call(FS.writefile, path, "")
+		end
+		return rawRead(path) == nil
+	end
+
 	function File.Supported()
-		return type(writefile) == "function" and type(readfile) == "function"
+		return true
+	end
+
+	function File.OnDisk()
+		return FS.writefile ~= nil and FS.readfile ~= nil
 	end
 
 	function File.Read(path)
-		for _, candidate in ipairs({ flat and flatten(path) or path, flatten(path) }) do
-			local exists = true
-			if type(isfile) == "function" then
-				local ok, result = pcall(isfile, candidate)
-				exists = not ok or result == true
-			end
-			if exists then
-				local ok, data = call(readfile, candidate)
-				if ok and type(data) == "string" and data ~= "" then
-					return data
-				end
+		local held = Session.Get(path)
+		if held then
+			return held
+		end
+		for _, candidate in ipairs(candidates(path)) do
+			local data = rawRead(candidate)
+			if data then
+				return data
 			end
 		end
 		return nil
 	end
 
 	function File.Write(path, data)
-		if not flat then
-			local built = ""
-			for part in string.gmatch(path, "([^/]+)/") do
-				built = built == "" and part or built .. "/" .. part
-				local ok, exists = call(isfolder, built)
-				if not (ok and exists) then
-					call(makefolder, built)
+		local list = candidates(path)
+		local safe = safePath(path)
+		local firstError
+		for index = 1, 4 do
+			local target = list[index]
+			if target then
+				if target:find("/", 1, true) then
+					makeFolders(target)
 				end
+				local ok, err = tryWrite(target, data)
+				if ok then
+					Session.Set(path, nil)
+					if target == flatten(safe) and target ~= safe then
+						foldersWork = false
+					end
+					for _, other in ipairs(list) do
+						if other ~= target then
+							erase(other)
+						end
+					end
+					if rawRead(target) ~= data then
+						return tryWrite(target, data)
+					end
+					return true
+				end
+				firstError = firstError or err
 			end
-			if call(writefile, path, data) then
-				return true
-			end
-			flat = true
 		end
-		local ok, err = call(writefile, flatten(path), data)
-		return ok, err
+		Session.Set(path, data)
+		return false, firstError
 	end
 
 	function File.Delete(path)
-		local done = false
-		for _, candidate in ipairs({ path, flatten(path) }) do
-			if call(delfile, candidate) or call(writefile, candidate, "") then
-				done = true
-			end
+		local done = true
+		Session.Set(path, nil)
+		for _, candidate in ipairs(candidates(path)) do
+			done = erase(candidate) and done
 		end
 		return done
 	end
 
 	function File.List(folder)
-		if flat or type(listfiles) ~= "function" then
+		if type(FS.listfiles) ~= "function" then
 			return nil
 		end
-		local ok, files = pcall(listfiles, folder)
+		local ok, files = pcall(FS.listfiles, safePath(folder))
 		return ok and type(files) == "table" and files or nil
 	end
 
 	local function CleanName(name)
-		return (tostring(name or ""):gsub("[^%w%-%_ ]", ""):gsub("^%s+", ""):gsub("%s+$", ""))
+		name = tostring(name or ""):gsub("^%s+", ""):gsub("%s+$", "")
+		return (name:gsub("%s+", "_"):gsub("[^%w%-_]", ""):sub(1, 48))
 	end
 
 	local Unsupported = "Your executor can't save files."
@@ -9396,13 +9554,16 @@ do
 	local function ReadIndex(kind)
 		local names = {}
 		for name in string.gmatch(File.Read(UbunLuaU.Folder .. "/" .. (kind or "configs") .. "/index.txt") or "", "[^\n]+") do
-			insert(names, name)
+			name = CleanName(name)
+			if name ~= "" and not find(names, name) then
+				insert(names, name)
+			end
 		end
 		return names
 	end
 
 	local function WriteIndex(names, kind)
-		File.Write(UbunLuaU.Folder .. "/" .. (kind or "configs") .. "/index.txt", table.concat(names, "\n"))
+		File.Write(UbunLuaU.Folder .. "/" .. (kind or "configs") .. "/index.txt", table.concat(names, "\n") .. "\n")
 	end
 
 	local function ListSaved(kind)
@@ -9411,22 +9572,21 @@ do
 		end
 		local names, seen = {}, {}
 		local folder = UbunLuaU.Folder .. "/" .. kind
-		local files = File.List(folder)
-		if files then
-			for _, file in ipairs(files) do
-				local name = tostring(file):match("([^/\\]+)%.json$")
-				if name and not seen[name] then
-					seen[name] = true
-					insert(names, name)
-				end
+		local function add(name)
+			name = CleanName(name)
+			if name ~= "" and not seen[name] and File.Read(folder .. "/" .. name .. ".json") then
+				seen[name] = true
+				insert(names, name)
 			end
-		else
-			for _, name in ipairs(ReadIndex(kind)) do
-				if not seen[name] and File.Read(folder .. "/" .. name .. ".json") then
-					seen[name] = true
-					insert(names, name)
-				end
+		end
+		for _, file in ipairs(File.List(folder) or {}) do
+			local name = tostring(file):match("([^/\\]+)%.json$") or tostring(file):match("([^/\\]+)%.txt$")
+			if name and name ~= "index" then
+				add(name)
 			end
+		end
+		for _, name in ipairs(ReadIndex(kind)) do
+			add(name)
 		end
 		table.sort(names)
 		return names
@@ -9443,9 +9603,9 @@ do
 
 	function UbunLuaU:GetSupport()
 		return {
-			Files = File.Supported(),
-			Folders = type(makefolder) == "function" and not flat,
-			ListFiles = type(listfiles) == "function",
+			Files = File.OnDisk(),
+			Folders = FS.makefolder ~= nil and foldersWork,
+			ListFiles = FS.listfiles ~= nil,
 			Clipboard = type(setclipboard) == "function" or type(toclipboard) == "function" or type(set_clipboard) == "function"
 				or (type(syn) == "table" and type(syn.write_clipboard) == "function"),
 			CustomAssets = type(getcustomasset) == "function" or type(getsynasset) == "function",
@@ -9492,13 +9652,13 @@ do
 			return false, "Couldn't encode the settings: " .. tostring(encoded)
 		end
 		local ok, err = File.Write(self:_ConfigPath(name), encoded)
-		if not ok then
-			return false, tostring(err or "Couldn't write the file.")
-		end
 		local names = ReadIndex()
 		if not find(names, name) then
 			insert(names, name)
 			WriteIndex(names)
+		end
+		if not ok then
+			return false, "Kept for this session only, disk write failed: " .. tostring(err)
 		end
 		return true
 	end
@@ -9646,13 +9806,13 @@ do
 			return false, "Couldn't encode the theme."
 		end
 		local ok, err = File.Write(self:_ThemePath(name), encoded)
-		if not ok then
-			return false, tostring(err or "Couldn't write the file.")
-		end
 		local names = ReadIndex("themes")
 		if not find(names, name) then
 			insert(names, name)
 			WriteIndex(names, "themes")
+		end
+		if not ok then
+			return false, "Kept for this session only, disk write failed: " .. tostring(err)
 		end
 		return true
 	end
