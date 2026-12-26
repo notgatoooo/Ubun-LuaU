@@ -9333,7 +9333,7 @@ function UbunLuaU:Destroy()
 end
 UbunLuaU.Unload = UbunLuaU.Destroy
 
-do
+;(function()
 	local File = {}
 	local FS = {}
 
@@ -10603,7 +10603,7 @@ do
 		insert(SettingsListeners, sync)
 		return tab
 	end
-end
+end)()
 
 do
 	local DATA = {
