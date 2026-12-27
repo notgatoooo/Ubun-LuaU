@@ -10657,7 +10657,8 @@ do
 		showThemeAutoload()
 
 		local about = tab:AddSection("About")
-		about:AddLabel('Ubun-LuaU is made by <font color="#3FBF5F">not_.gato</font> on <font color="#5865F2">Discord</font>')
+		about:AddLabel('This UI Library is made by <font color="#3FBF5F">not_.gato</font> on <font color="#5865F2">Discord</font>')
+		about:AddLabel('This UI Library is on <font color="#FFFF00">Beta Testing</font> and may break!')
 		about:AddButton({
 			Title = "Reset settings",
 			Description = "Puts the look and behaviour back to how the script started. Your configs are kept.",
