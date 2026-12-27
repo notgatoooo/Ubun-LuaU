@@ -283,7 +283,16 @@ local CConsole = (function()
 			Wrapper.Size = UDim2.new(1, 0, 0, math.max(math.ceil(Content.AbsoluteSize.Y), 16))
 			Stale = true
 		end
-		Content:GetPropertyChangedSignal("AbsoluteSize"):Connect(Resize)
+		local Queued = false
+		Content:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+			if not Queued then
+				Queued = true
+				tdelay(0, function()
+					Queued = false
+					Resize()
+				end)
+			end
+		end)
 
 		Row.Frame, Row.Trunk = Wrapper, Trunk
 		Wrapper.Parent = Container
@@ -498,6 +507,7 @@ local CConsole = (function()
 		Layout()
 	end
 
+	local AttachFailures = 0
 	local Available = pcall(function()
 		return CoreGui:GetChildren()
 	end)
@@ -534,7 +544,20 @@ local CConsole = (function()
 				if not Found then
 					return
 				end
-				Attach(Master, Found)
+				local Attached, Problem = pcall(Attach, Master, Found)
+				if not Attached then
+					pcall(Detach)
+					AttachFailures += 1
+					if AttachFailures >= 3 then
+						warn(`cconsole: console styling unavailable: {Problem}`)
+						for _, Connection in Connections do
+							Connection:Disconnect()
+						end
+						tclear(Connections)
+						Available = false
+					end
+					return
+				end
 			end
 			if Stale then
 				Relink()
@@ -892,6 +915,29 @@ local function Connect(signal: RBXScriptSignal, callback: Callback): RBXScriptCo
 	return connection
 end
 
+local Schedule
+do
+	local pending, connection = {}, nil
+	local function flush()
+		connection:Disconnect()
+		connection = nil
+		local batch = pending
+		pending = {}
+		for _, job in batch do
+			local ok, err = pcall(job)
+			if not ok then
+				warn("[Ubun-LuaU] Layout error: " .. tostring(err))
+			end
+		end
+	end
+	function Schedule(key: any, job: () -> ())
+		pending[key] = job
+		if not connection then
+			connection = game:GetService("RunService").Heartbeat:Connect(flush)
+		end
+	end
+end
+
 local SafeCall: (source: any, callback: Callback?, ...any) -> ()
 local Trap, Report
 do
@@ -1206,7 +1252,8 @@ function Hide.Stash(page)
 end
 
 function Hide.Attach(page, parent)
-	local scroll = Hide.Bin and page.Parent == Hide.Bin and Hide.Scrolls[page]
+	local stashed = Hide.Bin and page.Parent == Hide.Bin
+	local scroll = (stashed and Hide.Scrolls[page]) or page.CanvasPosition
 	page.Parent = parent
 	if scroll then
 		page.CanvasPosition = scroll
@@ -2241,10 +2288,16 @@ local function FitLabels(element, control, gap: number?)
 	local function fit()
 		local width = control.AbsoluteSize.X / max(element.Window:GetScale(), 0.01)
 		if width > 0 then
-			element.Labels.Size = udim2(1, -floor(width + (gap or 12) + 0.5), 0, 0)
+			local offset = -floor(width + (gap or 12) + 0.5)
+
+			if abs(element.Labels.Size.X.Offset - offset) > 1 then
+				element.Labels.Size = udim2(1, offset, 0, 0)
+			end
 		end
 	end
-	control:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
+	control:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+		Schedule(fit, fit)
+	end)
 	fit()
 end
 
@@ -2292,11 +2345,36 @@ local ActiveDrag
 local Keybinds = {}
 local KeyListener, KeyListenerOwner
 
-local function BeginDrag(input, onMove, onEnd)
-	if ActiveDrag and ActiveDrag.End then
-		pcall(ActiveDrag.End)
+local function EndDrag(expected)
+	local drag = ActiveDrag
+	if not drag or (expected and drag ~= expected) then
+		return
 	end
-	ActiveDrag = { Input = input, Mouse = input.UserInputType == INPUT.MouseButton1, Move = onMove, End = onEnd }
+	ActiveDrag = nil
+	if drag.Watch then
+		drag.Watch:Disconnect()
+	end
+	if drag.End then
+		local ok, err = pcall(drag.End)
+		if not ok then
+			warn("[Ubun-LuaU] Drag error: " .. tostring(err))
+		end
+	end
+end
+
+local function BeginDrag(input, onMove, onEnd)
+	EndDrag()
+	local drag = { Input = input, Mouse = input.UserInputType == INPUT.MouseButton1, Move = onMove, End = onEnd }
+	ActiveDrag = drag
+
+	pcall(function()
+		drag.Watch = input.Changed:Connect(function()
+			local state = input.UserInputState
+			if state == Enum.UserInputState.End or state == Enum.UserInputState.Cancel then
+				EndDrag(drag)
+			end
+		end)
+	end)
 	if onMove then
 		onMove(input.Position)
 	end
@@ -2327,6 +2405,14 @@ do
 			LastMouse = vector2(position.X, position.Y)
 		end
 		local drag = ActiveDrag
+		if drag and drag.Mouse and mouse then
+
+			local ok, down = pcall(UserInputService.IsMouseButtonPressed, UserInputService, INPUT.MouseButton1)
+			if ok and not down then
+				EndDrag(drag)
+				return
+			end
+		end
 		if drag and drag.Move and ((drag.Mouse and mouse) or input == drag.Input) then
 			drag.Move(input.Position)
 		end
@@ -2364,13 +2450,14 @@ do
 		end
 	end)
 
+	Connect(UserInputService.WindowFocusReleased, function()
+		EndDrag()
+	end)
+
 	Connect(UserInputService.InputEnded, function(input)
 		local drag = ActiveDrag
 		if drag and (input == drag.Input or (drag.Mouse and input.UserInputType == INPUT.MouseButton1)) then
-			ActiveDrag = nil
-			if drag.End then
-				drag.End()
-			end
+			EndDrag(drag)
 		end
 		if UbunLuaU.Unloaded or KeyListener then
 			return
@@ -2387,10 +2474,21 @@ local Notices = { Count = 0 }
 
 local NotifyTop, PlaceNotifications, ExternalScale, SyncNotifyScale, EnsureGui
 
+Notices.Spots = {
+	TopLeft = { 0, 0, "Top left" }, Top = { 0.5, 0, "Top middle" }, TopRight = { 1, 0, "Top right" },
+	BottomLeft = { 0, 1, "Bottom left" }, BottomCenter = { 0.5, 1, "Bottom middle" }, BottomRight = { 1, 1, "Bottom right" },
+}
+
 local Peers = {}
 do
 	local TOP_ORDER = 2147483647
-	local env = type(getgenv) == "function" and getgenv() or shared
+	local env = shared
+	if type(getgenv) == "function" then
+		local ok, result = pcall(getgenv)
+		if ok and type(result) == "table" then
+			env = result
+		end
+	end
 	local hub = env.UbunLuaUHub
 	if type(hub) ~= "table" then
 		hub = { Slots = {} }
@@ -2457,11 +2555,13 @@ do
 		end
 	end
 
-	function Peers.Below(top: boolean, offset: number): number
+	function Peers.Below(spot: string, top: boolean, offset: number): number
 		local mine = Peers.Slot()
 		local result = top and offset or 0
 		each(function(peer)
-			if peer.Slot < mine and peer.AtTop == top then
+
+			local theirs = peer.AtTop == true and "Top" or peer.AtTop == false and "BottomRight" or peer.AtTop
+			if peer.Slot < mine and theirs == spot then
 				if top then
 					result = max(result, peer.Bottom)
 				elseif peer.Height > 0 then
@@ -2472,7 +2572,7 @@ do
 		return result
 	end
 
-	function Peers.Report(top: boolean, height: number, bottom: number)
+	function Peers.Report(top: string, height: number, bottom: number)
 		local me = Peers.Self
 		if me and (me.AtTop ~= top or me.Height ~= height or me.Bottom ~= bottom) then
 			me.AtTop, me.Height, me.Bottom = top, height, bottom
@@ -2619,8 +2719,16 @@ do
 		end)
 	end
 
+	function Notices.Spot(value: string?): string
+		local name = value or UbunLuaU.NotificationPosition
+		if name == "Bottom" then
+			return "BottomRight"
+		end
+		return Notices.Spots[name] and name or "Top"
+	end
+
 	function NotifyTop()
-		return UbunLuaU.NotificationPosition ~= "Bottom"
+		return Notices.Spots[Notices.Spot()][2] == 0
 	end
 
 	local function NotifyOffset()
@@ -2637,21 +2745,32 @@ do
 		if not Notices.Holder then
 			return
 		end
-		local top = NotifyTop()
+		local spot = Notices.Spot()
+		local x, y = Notices.Spots[spot][1], Notices.Spots[spot][2]
+		local top = y == 0
 		local height = Notices.List.AbsoluteContentSize.Y
 		local offset = NotifyOffset()
-		local below = Peers.Below(top, offset)
-		local target = top and udim2(0.5, 0, 0, below) or udim2(1, -16, 1, -16 - below)
+
+		if top and x ~= 0.5 then
+			offset = max(offset, GuiService:GetGuiInset().Y + 4)
+		end
+		local below = Peers.Below(spot, top, offset)
+		local margin = 16 - 32 * x
+		local target = udim2(x, margin, y, top and below or -16 - below)
 		if Notices.Target ~= target then
 			local first = Notices.Target == nil
 			Notices.Target = target
-			Set(Notices.Holder, { AnchorPoint = top and vector2(0.5, 0) or vector2(1, 1) })
+			Set(Notices.Holder, { AnchorPoint = vector2(x, y) })
 			Tween(Notices.Holder, { Position = target }, first and 0 or 0.3)
+			for _, child in ipairs(Notices.Holder:GetChildren()) do
+				if child:IsA("Frame") then
+					child.LayoutOrder = top and -abs(child.LayoutOrder) or abs(child.LayoutOrder)
+				end
+			end
 		end
 		Notices.List.VerticalAlignment = top and Enum.VerticalAlignment.Top or Enum.VerticalAlignment.Bottom
-		Notices.List.HorizontalAlignment = top and Enum.HorizontalAlignment.Center
-			or Enum.HorizontalAlignment[Mirrored[Notices.List] and "Left" or "Right"]
-		Peers.Report(top, height, height > 0 and below + height + 8 or (top and offset or 0))
+		Notices.List.HorizontalAlignment = Enum.HorizontalAlignment[x == 0 and "Left" or x == 1 and "Right" or "Center"]
+		Peers.Report(spot, height, height > 0 and below + height + 8 or (top and offset or 0))
 	end
 
 	function ExternalScale()
@@ -2713,6 +2832,7 @@ do
 			ZIndex = 100,
 			Parent = Gui,
 		})
+		MirrorSkip[Notices.Holder] = "self"
 		Notices.Scale = Create("UIScale", { Parent = Notices.Holder })
 		Notices.List = List(Notices.Holder, 8)
 		Notices.Target = nil
@@ -2733,6 +2853,28 @@ do
 		end)
 		return Gui
 	end
+end
+
+local function AutoCanvas(window, frame: ScrollingFrame, content: Instance, property: string, extra: number)
+	local function update()
+
+		if not window.Gui or not frame:IsDescendantOf(window.Gui) then
+			return
+		end
+		local scale = max(window.UIScale.Scale, 0.01)
+		local height = math.ceil((content :: any)[property].Y / scale + extra - 0.01)
+		if frame.CanvasSize.Y.Offset ~= height then
+			frame.CanvasSize = fromOffset(0, height)
+		end
+	end
+	local function queue()
+		Schedule(update, update)
+	end
+	content:GetPropertyChangedSignal(property):Connect(queue)
+	frame:GetPropertyChangedSignal("AbsoluteSize"):Connect(queue)
+	frame:GetPropertyChangedSignal("Visible"):Connect(queue)
+	frame.AncestryChanged:Connect(queue)
+	queue()
 end
 
 local Tooltip = { Token = 0 }
@@ -2823,7 +2965,9 @@ function UbunLuaU:Notify(config: (NotifyConfig | string)?)
 	if duration == nil then
 		duration = 5
 	end
-	local hidden = NotifyTop() and fromOffset(0, -14) or fromOffset(UbunLuaU.RightToLeft and -36 or 36, 0)
+
+	local spot = Notices.Spots[Notices.Spot()]
+	local hidden = spot[1] == 0.5 and fromOffset(0, spot[2] == 0 and -14 or 14) or fromOffset(spot[1] == 0 and -36 or 36, 0)
 
 	local wrap = Create("Frame", {
 		Name = "Notification",
@@ -3104,10 +3248,13 @@ function UbunLuaU:Notify(config: (NotifyConfig | string)?)
 			notification:Close()
 		end
 	end)
-	fader:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+	local function resizeWrap()
 		if notification.Shown and not notification.Closed then
 			wrap.Size = udim2(1, 0, 0, measure())
 		end
+	end
+	fader:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+		Schedule(resizeWrap, resizeWrap)
 	end)
 
 	spawn(function()
@@ -4507,13 +4654,13 @@ do
 			Position = fromOffset(0, top),
 			Size = udim2(1, 0, 0, 0),
 			CanvasSize = udim2(),
-			AutomaticCanvasSize = AUTO.Y,
+			VerticalScrollBarInset = Enum.ScrollBarInset.Always,
 			ScrollBarThickness = 2,
 			ScrollingDirection = Enum.ScrollingDirection.Y,
 			Parent = inner,
 		})
 		Bind(list, { ScrollBarImageColor3 = "SubText" })
-		List(list, 2)
+		AutoCanvas(element.Window, list, List(list, 2), "AbsoluteContentSize", 0)
 		element._empty = Text(inner, "No options", 12, "Regular", "Placeholder", {
 			Position = fromOffset(4, top),
 			Size = udim2(1, -8, 0, 30),
@@ -4775,7 +4922,15 @@ do
 				if row.Value == self.Value then
 					local height = self._list.Size.Y.Offset
 					local top = max((index - 1) * 32 - (height - 30) / 2, 0)
-					self._list.CanvasPosition = vector2(0, min(top, max(self._count * 32 - 2 - height, 0)))
+					local scale = self.Window.UIScale.Scale
+					local target = vector2(0, min(top, max(self._count * 32 - 2 - height, 0)) * scale)
+					local list = self._list
+
+					delay(0.05, function()
+						if list.Parent then
+							list.CanvasPosition = target
+						end
+					end)
 					return
 				end
 			end
@@ -5183,12 +5338,18 @@ do
 			local scale = max(element.Window:GetScale(), 0.01)
 			local width = pill.AbsoluteSize.X / scale
 			if width > 0 then
-				Set(element._mode, { Position = udim2(1, -(width + 8), 0.5, 0) })
-				element.Labels.Size = udim2(1, -floor(width + element._mode.AbsoluteSize.X / scale + 20.5), 0, 0)
+				local offset = -floor(width + element._mode.AbsoluteSize.X / scale + 20.5)
+				if abs(element.Labels.Size.X.Offset - offset) > 1 then
+					Set(element._mode, { Position = udim2(1, -(width + 8), 0.5, 0) })
+					element.Labels.Size = udim2(1, offset, 0, 0)
+				end
 			end
 		end
-		pill:GetPropertyChangedSignal("AbsoluteSize"):Connect(place)
-		element._mode:GetPropertyChangedSignal("AbsoluteSize"):Connect(place)
+		local function queuePlace()
+			Schedule(place, place)
+		end
+		pill:GetPropertyChangedSignal("AbsoluteSize"):Connect(queuePlace)
+		element._mode:GetPropertyChangedSignal("AbsoluteSize"):Connect(queuePlace)
 
 		local held, skipClick = 0, false
 		local function modeInput(input)
@@ -5967,6 +6128,192 @@ function Segmented:_Load(value)
 	self:SetValue(value)
 end
 
+do
+	local MARGIN, WIDTH, HEIGHT = 8, 64, 24
+	local PositionPicker = Class()
+
+	local function place(x, y)
+		return udim2(x, MARGIN - 2 * MARGIN * x, y, MARGIN - 2 * MARGIN * y)
+	end
+
+	function PositionPicker:_Mark(name)
+		local old = self._hot
+		if old == name then
+			return
+		end
+		self._hot = name
+		if old then
+			RefreshTree(self._spots[old], 0.15)
+		end
+		RefreshTree(self._spots[name], 0.15)
+	end
+
+	function PositionPicker:_Snap(instant)
+		local spot = Notices.Spots[self.Value]
+		self:_Mark(self.Value)
+		self._name.Text = spot[3]
+		Tween(self._card, { AnchorPoint = vector2(spot[1], spot[2]), Position = place(spot[1], spot[2]) }, instant and 0 or 0.3)
+	end
+
+	function PositionPicker:SetValue(value, silent)
+		if value ~= "Bottom" and not Notices.Spots[value] then
+			return self
+		end
+		value = Notices.Spot(value)
+		if value == self.Value then
+			return self
+		end
+		self.Value = value
+		self:_Snap()
+		if silent then
+			self:_Quiet()
+		else
+			self:_Emit(value)
+		end
+		return self
+	end
+
+	function PositionPicker:_Save()
+		return self.Value
+	end
+
+	function PositionPicker:_Load(value)
+		self:SetValue(value)
+	end
+
+	function PositionPicker:_Drag(input)
+		if self.Locked or not IsPointer(input) then
+			return
+		end
+		local pad, card = self._pad, self._card
+		local scale = max(self.Window.UIScale.Scale, 0.01)
+		local size = pad.AbsoluteSize / scale
+		local start = input.Position
+		local grab
+
+		local point = vector2(start.X, start.Y)
+		local corner, extent = card.AbsolutePosition, card.AbsoluteSize
+		if point.X >= corner.X and point.X <= corner.X + extent.X and point.Y >= corner.Y and point.Y <= corner.Y + extent.Y then
+			grab = corner + extent / 2 - point
+		else
+			grab = vector2(0, 0)
+		end
+
+		local target = self.Value
+		local function move(position)
+			local at = (vector2(position.X, position.Y) + grab - pad.AbsolutePosition) / scale
+			local x = clamp(at.X, WIDTH / 2, max(size.X - WIDTH / 2, WIDTH / 2))
+			local y = clamp(at.Y, HEIGHT / 2, max(size.Y - HEIGHT / 2, HEIGHT / 2))
+			Set(card, { AnchorPoint = vector2(0.5, 0.5), Position = fromOffset(x, y) })
+			local column = at.X < size.X / 3 and "Left" or at.X > size.X * 2 / 3 and "Right" or "Middle"
+			if at.Y < size.Y / 2 then
+				target = column == "Middle" and "Top" or "Top" .. column
+			else
+				target = column == "Middle" and "BottomCenter" or "Bottom" .. column
+			end
+			self:_Mark(target)
+		end
+
+		BeginDrag(input, move, function()
+			SetScrolling(self, true)
+			if target ~= self.Value then
+				self:SetValue(target)
+			else
+				self:_Snap()
+			end
+
+			if self._sample then
+				self._sample:Close()
+			end
+			self._sample = UbunLuaU:Notify({
+				Title = "Notification preview",
+				Content = Notices.Spots[self.Value][3],
+				Duration = 2,
+			})
+		end)
+		SetScrolling(self, false)
+	end
+
+	function Container:AddNotificationPosition(a, b)
+		local opts = Args(a, b)
+		opts.Title = opts.Title or "Notification position"
+		opts._padBottom = 6
+		local element = setmetatable(Card(self, opts, "PositionPicker", false), PositionPicker)
+		element.Value = Notices.Spot(opts.Default)
+
+		local rail = Create("Frame", {
+			Name = "Rail",
+			BackgroundTransparency = 1,
+			Size = udim2(1, 0, 0, 162),
+			LayoutOrder = 2,
+			Parent = element.Stack,
+		})
+		Padding(rail, 0, 14, 12, 14)
+		local pad = Create("TextButton", { Name = "Screen", Text = "", AutoButtonColor = false, Size = fromScale(1, 1), Parent = rail })
+
+		MirrorSkip[pad] = "all"
+		Corner(pad, 8)
+		Bind(pad, { BackgroundColor3 = "Background" })
+		Stroke(pad, "ElementBorder")
+
+		element._spots = {}
+		for name, spot in Notices.Spots do
+			local marker = Create("Frame", {
+				Name = name,
+				AnchorPoint = vector2(spot[1], spot[2]),
+				Position = place(spot[1], spot[2]),
+				Size = fromOffset(WIDTH, HEIGHT),
+				Parent = pad,
+			})
+			Corner(marker, 6)
+			Bind(marker, {
+				BackgroundColor3 = "Accent",
+				BackgroundTransparency = function()
+					return element._hot == name and 0.75 or 1
+				end,
+			})
+			Stroke(marker, function()
+				return element._hot == name and Theme.Accent or Theme.ElementBorder
+			end)
+			element._spots[name] = marker
+		end
+
+		element._name = Text(pad, "", 12, "Medium", "Text", {
+			AnchorPoint = vector2(0.5, 0.5),
+			Position = udim2(0.5, 0, 0.5, -8),
+			Size = udim2(1, -16, 0, 14),
+			TextXAlignment = XALIGN.Center,
+		})
+		Text(pad, "Drag the card to move", 11, "Regular", "SubText", {
+			AnchorPoint = vector2(0.5, 0.5),
+			Position = udim2(0.5, 0, 0.5, 8),
+			Size = udim2(1, -16, 0, 14),
+			TextXAlignment = XALIGN.Center,
+		})
+
+		local card = Create("Frame", { Name = "Sample", Size = fromOffset(WIDTH, HEIGHT), ZIndex = 3, Parent = pad })
+		Corner(card, 6)
+		Bind(card, { BackgroundColor3 = "Notification" })
+		Stroke(card, "Accent")
+		local dot = Create("Frame", { Position = fromOffset(6, 6), Size = fromOffset(12, 12), ZIndex = 3, Parent = card })
+		Corner(dot, PILL)
+		Bind(dot, { BackgroundColor3 = "Accent" })
+		for row, width in { 34, 24 } do
+			local line = Create("Frame", { Position = fromOffset(23, row * 7 - 1), Size = fromOffset(width, 3), ZIndex = 3, Parent = card })
+			Corner(line, PILL)
+			Bind(line, { BackgroundColor3 = row == 1 and "Text" or "SubText" })
+		end
+
+		element._pad, element._card = pad, card
+		element:_Snap(true)
+		pad.InputBegan:Connect(function(input)
+			element:_Drag(input)
+		end)
+		Register(element)
+		return element
+	end
+end
+
 function Container:AddProgress(a, b)
 	local opts = Args(a, b)
 	opts._padBottom = 4
@@ -6107,9 +6454,14 @@ function Container:AddStepper(a, b)
 	})
 	local function widen()
 		local width = sizer.AbsoluteSize.X / max(element.Window:GetScale(), 0.01)
-		capsule.Size = fromOffset(clamp(floor(width + 72.5), 116, 180), 30)
+		local target = clamp(floor(width + 72.5), 116, 180)
+		if abs(capsule.Size.X.Offset - target) > 1 then
+			capsule.Size = fromOffset(target, 30)
+		end
 	end
-	sizer:GetPropertyChangedSignal("AbsoluteSize"):Connect(widen)
+	sizer:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+		Schedule(widen, widen)
+	end)
 	widen()
 	FitLabels(element, capsule)
 
@@ -7619,7 +7971,6 @@ do
 			BackgroundTransparency = 1,
 			Size = udim2(1, 0, 1, -footerHeight),
 			CanvasSize = udim2(),
-			AutomaticCanvasSize = AUTO.Y,
 			ScrollBarThickness = 0,
 			ScrollingDirection = Enum.ScrollingDirection.Y,
 			ZIndex = 3,
@@ -7635,6 +7986,8 @@ do
 		Padding(rows, 6, 8, 8, 8)
 		List(rows, TAB_GAP)
 		window._rows = rows
+
+		AutoCanvas(window, tabList, rows, "AbsoluteSize", 0)
 
 		local lens = Create("Frame", {
 			Name = "Selection",
@@ -8520,7 +8873,8 @@ function Window:AddTab(config, icon)
 		BackgroundTransparency = 1,
 		Size = fromScale(1, 1),
 		CanvasSize = udim2(),
-		AutomaticCanvasSize = AUTO.Y,
+
+		VerticalScrollBarInset = Enum.ScrollBarInset.Always,
 		ScrollBarThickness = 3,
 		ScrollBarImageTransparency = 0.4,
 		ScrollingDirection = Enum.ScrollingDirection.Y,
@@ -8529,13 +8883,15 @@ function Window:AddTab(config, icon)
 	})
 	Bind(page, { ScrollBarImageColor3 = "SubText" })
 	Padding(page, 16, 16, 16, 16)
-	List(page, 8)
+	AutoCanvas(self, page, List(page, 8), "AbsoluteContentSize", 32)
 	tab.Button, tab.Page, tab.Holder = button, page, page
 	local label = Container._Chickens(page)
 	local function Centre()
 		label.Size = udim2(1, 0, 0, max(floor(page.AbsoluteSize.Y / self:GetScale()) - 32, 44))
 	end
-	page:GetPropertyChangedSignal("AbsoluteSize"):Connect(Centre)
+	page:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+		Schedule(Centre, Centre)
+	end)
 	defer(Centre)
 
 	Hover(button, function()
@@ -8833,7 +9189,7 @@ function Window:_ShowPage(page: GuiObject, direction: number, previous: GuiObjec
 		if child then
 			if child == self.SelectedTab.Page then
 				child.Visible = true
-				child.Parent = pages
+				Hide.Attach(child, pages)
 			else
 				Hide.Stash(child)
 			end
@@ -9120,6 +9476,7 @@ function UbunLuaU:SetRightToLeft(state: boolean)
 		if Notices.Holder then
 			MirrorTree(Notices.Holder, state)
 			PlaceNotifications()
+			PlaceNotifications()
 		end
 	end
 	SettingsChanged()
@@ -9245,7 +9602,7 @@ function UbunLuaU:ResetColors()
 end
 
 function UbunLuaU:SetNotificationPosition(position)
-	self.NotificationPosition = position
+	self.NotificationPosition = Notices.Spot(position)
 	PlaceNotifications()
 	SettingsChanged()
 end
@@ -9388,7 +9745,7 @@ do
 	end
 
 	local function CleanName(name)
-		return (tostring(name or ""):gsub("[^%w%-%_ ]", ""):gsub("^%s+", ""):gsub("%s+$", ""))
+		return (tostring(name or ""):gsub("[^%w%-_ ]", ""):gsub("^%s+", ""):gsub("%s+$", ""))
 	end
 
 	local Unsupported = "Your executor can't save files."
@@ -9735,7 +10092,7 @@ do
 		else
 			ok, err = File.Write(path, name)
 		end
-		return ok, ok and nil or tostring(err or "Couldn't write the file.")
+		return ok, if ok then nil else tostring(err or "Couldn't write the file.")
 	end
 
 	function UbunLuaU:GetAutoload()
@@ -9755,7 +10112,7 @@ do
 		else
 			ok, err = File.Write(path, name)
 		end
-		return ok, ok and nil or tostring(err or "Couldn't write the file.")
+		return ok, if ok then nil else tostring(err or "Couldn't write the file.")
 	end
 
 	function UbunLuaU:GetThemeAutoload()
@@ -10073,10 +10430,9 @@ do
 				UbunLuaU.AnimationSpeed = value / 100
 			end,
 		})
-		local notifications = behaviour:AddSegmented("UbunLuaUNotifications", {
-			Title = "Notifications",
-			Values = { "Top", "Bottom" },
-			Default = NotifyTop() and "Top" or "Bottom",
+		local notifications = behaviour:AddNotificationPosition("UbunLuaUNotifications", {
+			Title = "Notification position",
+			Default = Notices.Spot(),
 			Callback = function(value)
 				UbunLuaU:SetNotificationPosition(value)
 			end,
@@ -10339,7 +10695,7 @@ do
 			animations:SetValue(UbunLuaU.Animations, true)
 			speed:SetVisible(UbunLuaU.Animations)
 			speed:SetValue(Percent(UbunLuaU.AnimationSpeed), true)
-			notifications:SetValue(NotifyTop() and "Top" or "Bottom", true)
+			notifications:SetValue(Notices.Spot(), true)
 			if find(UbunLuaU.FontNames, UbunLuaU.FontName) and fontPicker.Value ~= UbunLuaU.FontName then
 				fontPicker:SetValue(UbunLuaU.FontName, true)
 			end
@@ -10526,7 +10882,11 @@ UbunLuaU.DialogStyles = table.freeze({ Default = "Default", Suggested = "Suggest
 UbunLuaU.ToggleStyles = table.freeze({ Switch = "Switch", Checkbox = "Checkbox" })
 UbunLuaU.KeybindModes = table.freeze({ Toggle = "Toggle", Hold = "Hold", Always = "Always" })
 UbunLuaU.NotificationTypes = table.freeze({ Info = "Info", Success = "Success", Warning = "Warning", Error = "Error" })
-UbunLuaU.NotificationPositions = table.freeze({ Top = "Top", Bottom = "Bottom" })
+UbunLuaU.NotificationPositions = table.freeze({
+	TopLeft = "TopLeft", Top = "Top", TopRight = "TopRight",
+	BottomLeft = "BottomLeft", BottomCenter = "BottomCenter", BottomRight = "BottomRight",
+	Bottom = "Bottom",
+})
 UbunLuaU.ControlStyles = table.freeze({ Ubuntu = "Ubuntu", MacOS = "macOS" })
 UbunLuaU.ToggleButtonModes = table.freeze({ Auto = "Auto", Always = "Always", Never = "Never" })
 
