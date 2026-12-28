@@ -895,6 +895,7 @@ local XALIGN = Enum.TextXAlignment
 local PILL = udim(1, 0)
 local WHITE, BLACK = Color3.new(1, 1, 1), Color3.new(0, 0, 0)
 local TOPBAR, TAB_HEIGHT, TAB_GAP = 46, 34, 3
+local FOLD_EDGE = 0.1
 
 local Theme, ThemeBase = {}, nil
 local Keep
@@ -4037,7 +4038,7 @@ function Container:AddToggle(a, b)
 	element.Value = opts.Default == true or opts.Value == true
 	element.Kind = opts.Style == "Checkbox" and "Checkbox" or "Switch"
 	element.Style = nil
-	element.Labels.Size = udim2(1, element.Kind == "Checkbox" and -32 or -56, 0, 0)
+	element.Labels.Size = udim2(1, element.Kind == "Checkbox" and -32 or -66, 0, 0)
 	local header = element.Header
 
 	if element.Kind == "Checkbox" then
@@ -4067,11 +4068,12 @@ function Container:AddToggle(a, b)
 			Tween(markScale, { Scale = element.Value and 1 or 0 }, instant and 0 or 0.3)
 		end
 	else
+		local span, rest, stretch = 54, 28, 32
 		local track = Create("Frame", {
 			Name = "Switch",
 			AnchorPoint = vector2(1, 0.5),
 			Position = udim2(1, 0, 0.5, 0),
-			Size = fromOffset(44, 24),
+			Size = fromOffset(span, 24),
 			Parent = header,
 		})
 		Corner(track, PILL)
@@ -4087,17 +4089,17 @@ function Container:AddToggle(a, b)
 			Name = "Knob",
 			AnchorPoint = vector2(0, 0.5),
 			Position = udim2(0, 2, 0.5, 0),
-			Size = fromOffset(20, 20),
+			Size = fromOffset(rest, 20),
 			Parent = track,
 		})
 		Corner(knob, PILL)
 		Bind(knob, { BackgroundColor3 = "Knob" })
 		element._Render = function(instant)
 			local time = instant and 0 or 0.25
-			local width = element.Pressed and 24 or 20
-			local x = element.Value and (44 - 2 - width) or 2
+			local width = element.Pressed and stretch or rest
+			local x = element.Value and (span - 2 - width) or 2
 			if element._dragX then
-				x, time = clamp(element._dragX, 2, 42 - width), 0.06
+				x, time = clamp(element._dragX, 2, span - 2 - width), 0.06
 			end
 			Tween(knob, { Position = udim2(0, x, 0.5, 0), Size = fromOffset(width, 20) }, time)
 			Refresh(track, time)
@@ -4115,7 +4117,7 @@ function Container:AddToggle(a, b)
 				return
 			end
 			local start = vector2(point.X, point.Y)
-			local from = element.Value and 18 or 2
+			local from = element.Value and span - 2 - stretch or 2
 			local factor = max(element.Window:GetScale(), 0.01)
 			local dragging, abandoned = false, false
 			BeginDrag(input, function(position)
@@ -4148,7 +4150,7 @@ function Container:AddToggle(a, b)
 				element.Pressed = false
 				element._dragEnded = clock()
 				Refresh(element.Frame, 0.2)
-				local value = x + 12 > 22
+				local value = x > (span - stretch) / 2
 				if value ~= element.Value then
 					element:SetValue(value)
 				else
@@ -7800,7 +7802,7 @@ do
 		})
 		window._fade, window._slot, window._progress = fade, slot, 0
 		window._animation = 0
-		window._clip = Create("Frame", {
+		window._clip = Create("CanvasGroup", {
 			Name = "Collapse",
 			BackgroundTransparency = 1,
 			AnchorPoint = vector2(0.5, 0.5),
@@ -7808,6 +7810,16 @@ do
 			ClipsDescendants = true,
 			Visible = false,
 			Parent = holder,
+		})
+		Create("UIGradient", {
+			Rotation = 90,
+			Transparency = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 1),
+				NumberSequenceKeypoint.new(FOLD_EDGE, 0),
+				NumberSequenceKeypoint.new(1 - FOLD_EDGE, 0),
+				NumberSequenceKeypoint.new(1, 1),
+			}),
+			Parent = window._clip,
 		})
 		local shadow = Create("ImageLabel", {
 			Name = "Shadow",
@@ -8655,7 +8667,7 @@ do
 		end
 		local holder, body, clip = window.Holder, window.Body, window._clip
 		local size = holder.Size
-		local open, closed = udim2(1, 48, 0, size.Y.Offset + 48), udim2(1, 48, 0, 0)
+		local open, closed = udim2(1, 48, 0, floor((size.Y.Offset + 48) / (1 - 2 * FOLD_EDGE))), udim2(1, 48, 0, 0)
 		if not window._rest then
 			window._rest = { AnchorPoint = body.AnchorPoint, Position = body.Position }
 			clip.Size = window.Visible and closed or open
