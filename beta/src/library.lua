@@ -4791,17 +4791,6 @@ function Container:AddSlider(a, b)
 		Parent = track,
 	})
 	Corner(knob, PILL)
-	Stroke(knob, "ElementBorder")
-	local shadow
-	pcall(function()
-		shadow = Create("UIShadow", {
-			Color = Color3.new(0, 0, 0),
-			Transparency = 0.65,
-			BlurRadius = udim(0, 6),
-			Offset = fromOffset(0, 2),
-			Parent = knob,
-		})
-	end)
 	Bind(knob, { BackgroundColor3 = "Knob" })
 	local hit = Create("TextButton", {
 		Name = "Hit",
@@ -4835,13 +4824,6 @@ function Container:AddSlider(a, b)
 		if width ~= shownWidth then
 			shownWidth = width
 			Tween(knob, { Size = fromOffset(width, height) }, 0.2)
-			if shadow then
-				Tween(shadow, {
-					Transparency = moving and 0.5 or 0.65,
-					BlurRadius = udim(0, moving and 12 or 6),
-					Offset = fromOffset(0, moving and 4 or 2),
-				}, 0.2)
-			end
 		end
 		if moving == shownGrips then
 			return
@@ -6092,44 +6074,8 @@ do
 end
 
 do
-	local ColorPalette, RecentColors, CopiedColor, Remember, PaletteChip, RainbowTick
+	local CopiedColor, RainbowTick
 	local Pickers = setmetatable({}, { __mode = "k" })
-
-	ColorPalette = {
-		"Accent", RGB(255, 255, 255), RGB(30, 30, 30), RGB(237, 51, 59), RGB(255, 120, 0),
-		RGB(246, 211, 45), RGB(51, 209, 122), RGB(38, 162, 214), RGB(53, 132, 228), RGB(145, 65, 172),
-	}
-	RecentColors = {}
-
-	function Remember(color)
-		for index = #RecentColors, 1, -1 do
-			local other = RecentColors[index]
-			if abs(other.R - color.R) + abs(other.G - color.G) + abs(other.B - color.B) < 0.01 then
-				remove(RecentColors, index)
-			end
-		end
-		insert(RecentColors, 1, color)
-		RecentColors[11] = nil
-		for picker in Pickers do
-			if picker.Frame.Parent then
-				picker:_RenderRecent()
-			else
-				Pickers[picker] = nil
-			end
-		end
-	end
-
-	function PaletteChip(parent, color, order)
-		local chip = Create("TextButton", { Name = "Chip", Size = fromOffset(20, 20), LayoutOrder = order, Parent = parent })
-		Corner(chip, 5)
-		Stroke(chip, "InputBorder")
-		if color == "Accent" then
-			Bind(chip, { BackgroundColor3 = "Accent" })
-		else
-			chip.BackgroundColor3 = color
-		end
-		return chip
-	end
 
 	local lastRainbow = 0
 	function RainbowTick(dt)
@@ -6143,10 +6089,10 @@ do
 				any = true
 				picker.Hue = (picker.Hue + dt * picker.RainbowSpeed) % 1
 				picker.Value = HSV(picker.Hue, picker.Sat, picker.Vib)
-				if IsShown(picker.Frame) then
-					picker:_Render()
-				end
 				if emit then
+					if IsShown(picker.Frame) then
+						picker:_Render()
+					end
 					picker:_Emit(picker.Value, picker.Transparency)
 				end
 			end
@@ -6303,17 +6249,6 @@ do
 			y += height + 8
 			return frame
 		end
-		local palette = row("Palette", 20)
-		for index, color in ipairs(opts.Swatches or ColorPalette) do
-			local chip = PaletteChip(palette, color, index)
-			chip.Activated:Connect(function()
-				if not element.Locked then
-					element:_Commit(color == "Accent" and Theme.Accent or color)
-				end
-			end)
-		end
-		local recent = row("Recent", 20)
-		element._empty = Text(recent, "Colours you pick show up here", 11, "Regular", "Placeholder", { Size = udim2(1, 0, 1, 0), LayoutOrder = 99 })
 		local actions = row("Actions", 26)
 		local buttons = {}
 		for index, name in ipairs({ "Copy", "Paste", "Rainbow", "Reset" }) do
@@ -6351,7 +6286,7 @@ do
 		element._body = body
 		element._ui = {
 			Swatch = swatch, SV = sv, SVCursor = svCursor, HueCursor = hueCursor, Alpha = alpha, AlphaCursor = alphaCursor,
-			Hex = hex, RGB = rgb, Recent = recent, Buttons = buttons,
+			Hex = hex, RGB = rgb, Buttons = buttons,
 			HueBar = hue, SVPointer = svPointer, SVFill = svFill, Dropper = dropper,
 		}
 		MirrorSkip[svCursor] = "all"
@@ -6392,7 +6327,6 @@ do
 				end, function()
 					SetScrolling(element, true)
 					element._dragging = false
-					Remember(element.Value)
 				end)
 			end)
 		end
@@ -6438,7 +6372,6 @@ do
 		end)
 
 		element:_Render()
-		element:_RenderRecent()
 		for _, target in { sv, hue } do
 			target.InputChanged:Connect(function(input)
 				if input.UserInputType == INPUT.MouseMovement then
@@ -6547,26 +6480,6 @@ do
 	function ColorPicker:_Commit(color, transparency)
 		self:SetRainbow(false)
 		self:SetValue(color, transparency)
-		Remember(self.Value)
-	end
-
-	function ColorPicker:_RenderRecent()
-		local row = self._ui.Recent
-		for _, child in ipairs(row:GetChildren()) do
-			if Hide.Tags[child] == "Chip" then
-				child:Destroy()
-			end
-		end
-		for index, color in ipairs(RecentColors) do
-			local chip = PaletteChip(row, color, index)
-			chip.Activated:Connect(function()
-				if not self.Locked then
-					self:_Commit(color)
-				end
-			end)
-			Adopt(chip)
-		end
-		self._empty.Visible = #RecentColors == 0
 	end
 
 	function ColorPicker:_Copy()
@@ -7282,6 +7195,8 @@ function Container:AddLabel(text, opts)
 	})
 	if self.Boxed then
 		Padding(frame, 12, 14, 12, 14)
+		local rule = Create("Frame", { Name = "Separator", Position = fromOffset(-14, -12), Size = udim2(1, 28, 0, 1), ZIndex = 2, Parent = frame })
+		Bind(rule, { BackgroundColor3 = "Divider" })
 	else
 		Padding(frame, 2, 6, 2, 6)
 	end
@@ -8113,9 +8028,11 @@ function Section:_UpdateSeparators()
 		local count = #visible
 		for index, child in ipairs(visible) do
 			local element = owners[child]
+			local rule = element and element._separator or child:FindFirstChild("Separator")
+			if rule then
+				rule.Visible = index > 1
+			end
 			if element then
-				element._separator.Visible = index > 1
-
 				local top = index == 1 and 12 or 0
 				local bottom = index == count and 12 or 0
 				if element._edgeTop ~= top or element._edgeBottom ~= bottom then
