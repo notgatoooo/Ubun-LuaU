@@ -3422,7 +3422,7 @@ local function Card(container, opts: ElementOptions, kind: string, clickable: bo
 		elseif element.Style == "Danger" then
 			return Theme.Error
 		end
-		return Theme.ElementBorder
+		return element.Locked and Theme.ElementBorder:Lerp(Theme.Accent, 0.55) or Theme.ElementBorder
 	end)
 	Bind(frame, {
 		BackgroundColor3 = function()
@@ -3739,21 +3739,9 @@ function Element:_BuildLock()
 		Parent = cover,
 	})
 
-	local ring = Create("Frame", {
-		Name = "Ring",
-		Position = fromOffset(1, 1),
-		Size = udim2(1, -2, 1, -2),
-		BackgroundTransparency = 1,
-		Parent = cover,
-	})
-	local border = Stroke(ring, "Warning")
-	border.Transparency = 1
-
-	self._lockCorners = { Corner(cover, radius), Corner(ring, radius) }
+	self._lockCorner = Corner(cover, radius)
 	if self._edgeTop then
-		for _, corner in ipairs(self._lockCorners) do
-			Element._Edges(corner, self._edgeTop, self._edgeBottom)
-		end
+		Element._Edges(self._lockCorner, self._edgeTop, self._edgeBottom)
 	end
 
 	local rest = udim2(1, -10, 0.5, 0)
@@ -3769,7 +3757,7 @@ function Element:_BuildLock()
 	})
 	Bind(pill, { BackgroundColor3 = "Notification" })
 	Corner(pill, PILL)
-	local outline = Stroke(pill, "Warning")
+	local outline = Stroke(pill, "Accent")
 	outline.Transparency = 1
 	local padding = Padding(pill, 0, 12, 0, 4)
 	List(pill, 8, Enum.FillDirection.Horizontal, nil, Enum.VerticalAlignment.Center)
@@ -3781,11 +3769,11 @@ function Element:_BuildLock()
 		LayoutOrder = 1,
 		Parent = pill,
 	})
-	Bind(chip, { BackgroundColor3 = "Warning" })
+	Bind(chip, { BackgroundColor3 = "Accent" })
 	Corner(chip, PILL)
 
 	local function ink()
-		return ContrastText(Theme.Warning)
+		return Theme.AccentText
 	end
 	local padlock = Create("Frame", {
 		Name = "Padlock",
@@ -3826,7 +3814,7 @@ function Element:_BuildLock()
 		ZIndex = 3,
 		Parent = body,
 	})
-	Bind(keyhole, { BackgroundColor3 = "Warning" })
+	Bind(keyhole, { BackgroundColor3 = "Accent" })
 	Corner(keyhole, PILL)
 
 	local label = Text(pill, "", 12, "Medium", "Text", {
@@ -3841,7 +3829,6 @@ function Element:_BuildLock()
 	self._lockLimit = Create("UISizeConstraint", { Parent = label })
 	self._lockFades = {
 		{ cover, "BackgroundTransparency", 0.2 },
-		{ border, "Transparency", 0.6 },
 		{ pill, "BackgroundTransparency", 0 },
 		{ outline, "Transparency", 0.45 },
 		{ chip, "BackgroundTransparency", 0 },
@@ -3853,7 +3840,6 @@ function Element:_BuildLock()
 	Adopt(cover)
 
 	local function highlight(active, duration)
-		Tween(border, { Transparency = active and 0.15 or 0.6 }, duration)
 		Tween(outline, { Transparency = active and 0 or 0.45 }, duration)
 	end
 
@@ -3907,6 +3893,7 @@ function Element:Lock(reason)
 	self.Locked = true
 	self.Pressed = false
 	Refresh(self.Frame, 0.2)
+	Refresh(self.Stroke, 0.2)
 	if not self._lock then
 		self:_BuildLock()
 	end
@@ -3924,6 +3911,7 @@ function Element:Unlock()
 		return self
 	end
 	self.Locked = false
+	Refresh(self.Stroke, 0.2)
 	if self._lock then
 		Tween(self._lockShackle, { Position = fromOffset(2, 0) }, 0.15)
 		self:_FadeLock(false, 0.25)
@@ -7878,8 +7866,8 @@ function Section:_UpdateSeparators()
 				if element._edgeTop ~= top or element._edgeBottom ~= bottom then
 					element._edgeTop, element._edgeBottom = top, bottom
 					Element._Edges(element._corner, top, bottom)
-					for _, corner in ipairs(element._lockCorners or {}) do
-						Element._Edges(corner, top, bottom)
+					if element._lockCorner then
+						Element._Edges(element._lockCorner, top, bottom)
 					end
 				end
 			end
