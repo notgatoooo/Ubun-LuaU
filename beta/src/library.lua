@@ -283,7 +283,16 @@ local CConsole = (function()
 			Wrapper.Size = UDim2.new(1, 0, 0, math.max(math.ceil(Content.AbsoluteSize.Y), 16))
 			Stale = true
 		end
-		Content:GetPropertyChangedSignal("AbsoluteSize"):Connect(Resize)
+		local Queued = false
+		Content:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+			if not Queued then
+				Queued = true
+				tdelay(0, function()
+					Queued = false
+					Resize()
+				end)
+			end
+		end)
 
 		Row.Frame, Row.Trunk = Wrapper, Trunk
 		Wrapper.Parent = Container
@@ -498,6 +507,7 @@ local CConsole = (function()
 		Layout()
 	end
 
+	local AttachFailures = 0
 	local Available = pcall(function()
 		return CoreGui:GetChildren()
 	end)
@@ -534,7 +544,20 @@ local CConsole = (function()
 				if not Found then
 					return
 				end
-				Attach(Master, Found)
+				local Attached, Problem = pcall(Attach, Master, Found)
+				if not Attached then
+					pcall(Detach)
+					AttachFailures += 1
+					if AttachFailures >= 3 then
+						warn(`cconsole: console styling unavailable: {Problem}`)
+						for _, Connection in Connections do
+							Connection:Disconnect()
+						end
+						tclear(Connections)
+						Available = false
+					end
+					return
+				end
 			end
 			if Stale then
 				Relink()
@@ -874,8 +897,35 @@ local WHITE, BLACK = Color3.new(1, 1, 1), Color3.new(0, 0, 0)
 local TOPBAR, TAB_HEIGHT, TAB_GAP = 46, 34, 3
 
 local Theme, ThemeBase = {}, nil
-local ThemeRegistry, AlphaRegistry, ThemeListeners = {}, {}, {}
-local Fonts, FontRegistry, FontListeners, CornerRegistry, Surfaces = {}, {}, {}, {}, {}
+local Keep
+do
+	local watched = {}
+	local function claim(map, instance, value)
+		if value == nil then
+			return
+		end
+		local owners = watched[instance]
+		if not owners then
+			owners = {}
+			watched[instance] = owners
+			instance.Destroying:Once(function()
+				watched[instance] = nil
+				for _, owner in owners do
+					rawset(owner, instance, nil)
+				end
+			end)
+		end
+		insert(owners, map)
+		rawset(map, instance, value)
+	end
+	local meta = { __newindex = claim }
+	function Keep()
+		return setmetatable({}, meta)
+	end
+end
+
+local ThemeRegistry, AlphaRegistry, ThemeListeners = Keep(), Keep(), {}
+local Fonts, FontRegistry, FontListeners, CornerRegistry, Surfaces = {}, Keep(), {}, Keep(), {}
 local Connections = {}
 local TextScale, Roundness = 1, 1
 local PreferredTransparency, ReducedMotion = 1, false
@@ -890,6 +940,29 @@ local function Connect(signal: RBXScriptSignal, callback: Callback): RBXScriptCo
 	local connection = signal:Connect(callback)
 	Connections[connection] = true
 	return connection
+end
+
+local Schedule
+do
+	local pending, connection = {}, nil
+	local function flush()
+		connection:Disconnect()
+		connection = nil
+		local batch = pending
+		pending = {}
+		for _, job in batch do
+			local ok, err = pcall(job)
+			if not ok then
+				warn("[Ubun-LuaU] Layout error: " .. tostring(err))
+			end
+		end
+	end
+	function Schedule(key: any, job: () -> ())
+		pending[key] = job
+		if not connection then
+			connection = game:GetService("RunService").Heartbeat:Connect(flush)
+		end
+	end
 end
 
 local SafeCall: (source: any, callback: Callback?, ...any) -> ()
@@ -1014,26 +1087,7 @@ local Hide = {
 	Leaf = nil,
 }
 
-function Hide.Keep()
-	local held = {}
-	return setmetatable({}, {
-		__newindex = function(map, instance, value)
-			if value == nil then
-				return
-			end
-			if not held[instance] then
-				held[instance] = true
-				instance.Destroying:Once(function()
-					held[instance] = nil
-					rawset(map, instance, nil)
-				end)
-			end
-			rawset(map, instance, value)
-		end,
-	})
-end
-
-Hide.Tags = Hide.Keep()
+Hide.Tags = Keep()
 
 function Hide.RandomName()
 	local length = Hide.Rng:NextInteger(8, 18)
@@ -1122,8 +1176,105 @@ do
 	end
 end
 
-local Mirrored = Hide.Keep()
-local MirrorSkip = Hide.Keep()
+Hide.Assets = {}
+Hide.Scrolls = Keep()
+Hide.IconData = {
+	Menu = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAABqElEQVR42u2aPU7EMBCFPy8BWpBo6JBWNFAgAQ0SLeIC3ISCM1BwEw6wBQeAAiQKaNBKFFBDy8/GFInFCuJsst3Yb6rVWi7mm+eJ5yXOe0/OMSDzEAABEAABEAAByDiKGesukTz9PABc20ZjEc2l6EBttf7tDFbdAe99FRASXQcugU3jAMbACfDadByKSGOcAFvAQQLyXwO2gRdgoc7tt9oN02Co9DJwCuwBpUEFlMAicAecA59NCnC5j8NFh3XrhBzwHV2UIaKrsAAIgAAIgAAIgAAIgGaBGCDrtpivJ8PeAFzbRoMDUS9LLGzYBTaM+gG+VvAYuI9BiDlCJbAP3CTQJybAIXBNgyM0iFQ/FS/grx/gu/oBQS47wND4EXimssVcHwCtjSOHJjhNMNvHIAk9BnUTFAABEAABEAABEAABEICeV2G9Hs9RAWH6WwLOqGyxL4PHJUyzt8AF8DH1f6sCgm10DIwSKfQRcEWDJVZERmAHPFB5gkNsfyb3BDwScbln9QAHrBgH8NaaoCyx2QRTiLk+liYhBegmKAACIAACIAACIAD/4gfXeHFpr5vEOwAAAABJRU5ErkJggg==",
+	Maximize = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAADKElEQVR42u2bPW/TQBjHf2e7SUcGBkZUxB7RSmVgQ/Qb8A1AKgtDUIv4CCDBwggjn4KZoQwgmFigwMbAwEhJ7GPwc/SIEseOnei5S046WXGSi///5+Wel4ux1rLOI2HNx4aAdScgC0BApuUaFihCJMBUPfgCa9mQCHAPfA24LESYBSSfAKfAh1kkZErVvgD2gLcd+KkxcB14562t2gkaTziLBCkFkMv8I+vsTKytWgNyedATYBe4UtMEMuAXcATcEsmnQuIoNCdoBfBHmXXHHeCGkJh5ZJoQ4wDnxNKKmQHb8vlj4IW8ToHXdUxIexxQ1Hj+38AQeCw23wPuAp+Bg5gjwUzsfAg89cAfAy+BizFEgk3BPwCeiWDzWHOBeeD7TSLIJDLwWV3Jh0hAHfDjpsFTEhn4KOsBSwMfAgFLBa+dgKWD1xwHdAHeeg7RhkRAV5Lf8pKgrdk0WatpJnId2nKcyXUo97MGa+xaawv5/mDivX9TE/hUroctwLtp5Lpnrd2fuPffNEo6Q65e1wd+ABfkfhuH59cAZxZFtewCLvcfAa+Ar8C9lt7eryfMlLJR2hvsA2dMKWJ2rnoKCXDqmjZNbGIJhFw9MF/Fj2mNBFemlpvu8Ipte20JSD3bXjsCXIGyv0rb7oqAtCVJmezjh8An4Lmsp8b3VMUBtULJBlkdlL27SxLkGA0akcwBv0/Zpm5qv9NSWoBHAj5VYw4V6eRAsrFCUsup6eSUmc1JaRNNKXhSsV1d9V7v1NzK6hQzCk1OsKoiNPLUdKSlhrdKAvy+uokRfFdxQLDguyAgaPBtCQgefBsCogC/CAEmJvCLEJDGBL4pAYmEsdGAb0JAKhHcUUzgmxDwk/IQ4pOYwM+LBN0YSxZ3IKFxD3go4Lc5P5I6M9/SFv83JcAIeHf4+D7lOTwoDynW3T1saAT4/fWxfPYN8B24Tb3+fAJ8oTzvq5KEKgJcfz3nvEtzk/IkdpORUx5gPmFF3Z62BDgpnYqUe23Lbp626OvDzagJOnUdSDGkzV9WvgHvtZpA3aIoHWhBkE5w6X9b074Nqn1wTRWhDQEbAgIefwE/lF1mBlXUYwAAAABJRU5ErkJggg==",
+	Restore = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAADI0lEQVR42u2bT2sTQRjGf5NdGy2KCgXxVvAjFNSTH0As3sWLQj0qjbRfwJOKCvamxaN3T34E/3yH4lGEgqjFJtrs66HvkDVkm9nNbDqzyQvDJMvMZJ5n3vnzPjsxIsIsW4sZtzkBcwKabck4jGnDB7evnw0gs+QBCZABV4EVBW9iISBRzzQV66c68uvAB+AzcEVJSGKYAv0J6qbAAdABnmlbSc79JWQPsH1ZBbaA5ZJ9HAb/R8F31AtaOi3+NxEJIRnNF0Xkqxzatj5LHerbMh2t29O8o8+TorqhrQEncyO5VOS2DiO/ADwEnufWhCjOAaLJgsID+IPYDkJmKK8NfMznAC/gYyXAG/gYCfAKPjYCvIOPiYBawMdCQG3gQyfAaP96dYGPgYAM2KgLfOgE/ALWgCd1gQcwgcjiVrE5D+xovqvxgBUzNoGnQNsRvIyM/iKSxJY0iPkL3Ade6/Oe7xU2xHkvOTGjC1wDrjuMqFV9vgGPgS+FOkCgBPSBRSXC9u0ccLtCWwvA3VgIEO3oT2AbuDW0SJeRyTJgD3jnoieYQN8NnlXwQjlx1JbvAvsx7QLDW3M2rXZC9QDjaVpFtwuU6rwvd5tpS0N0yxAJmOrCFCIBGXCKQ92+6taUAT9i84BEDyE3NQo7XXLdSHIEArwFHuQIOf7tZsw2aMPON8AdD7+3D1xUTzAhrAmpg+sDPNKY/IJ6hHGY63vADT3V2cDmNyNeUYfsAZPYGvASOJED/R24pHkQHtAqUS5xSG0tvwG80u+JihtBmisBmbrxUckwEDCtjGWAe8D7ClFdVCfBIul6U5WcM004CZYFbwXMVognQF8eMA58m4HE1TgCan1jEzoBjQBflYDGgK9CQKPAlyWgceDLENBI8K4E+AAvoSpCrSmNvC1n8COtTYWAxAN4C3Y3V74blAsU3KFtab5ecPc2dbwDbNtZFpEtEVkden7saZQeYIXLy8CnnJgR/YLnGgzlr6pmDK6cv5gAvGFwbz+okLhIEbJqzYoqOh8ZCKSNsqMksbxkFZyePw09wL6zN00ceVdBJKPhNv/n6JyAGbd/og6nkAZCxyEAAAAASUVORK5CYII=",
+	Minus = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAABbUlEQVR42u3ab0rDQBAF8LfdeCKh9kp+s+k51GMp3siaOn7wBYdS0SZ0ZkvewLJJCMzOr0v/TFPMDEuOFRYeAhCAAAQgAAEIQAACEIAABCAAAQhAAAIQQGxUjrTokvEP7vhzSTugsuANgDse16UAdHzltwBeALwC6HktfkeaWeToOPf2HR8cxmv+npCRWfzefmKfhZBV/Dvnew5/LRQhs/idu2eXhZBVvC/wP/dcJcA5haUhtFB8KkIrxachtFR8CkJrxYcjtFh8KEKrxYchtFx8SI45C6uBb1Z/IdRogBXnbeBn9m8ID0drujjAmGjNBQyBX11P/Zw2M9tM3QlTGhDFzWMnpwfwzIbGcMH2xcAcTzx/5BrGnGc/9FgmPihZmOwWwA27OtX1+CJaagcAa56/uTWFAOAoYUZT0+ecVPxcgHERJfCVP7UTMCf/XAD9MSIAAQhAAAIQgAAEIAABCEAAAhCAAAQgAAFcV3wBOF+Y+mgu/V4AAAAASUVORK5CYII=",
+	Close = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAB2UlEQVR42u2ab26DMAzFH5CeqFPXK/Vboedod61pN5oKeB/maBHqupI0DhPPUkSLUOz3i/mTxJWIYM1WY+VGAARAAARAAARAAARAAAQQZ422UtakaqgSJkMVAAlAjgUGb7wRi0kGeIc7baNxJjTqcw9gq7FUUT2JyNxW6/FFRAb5tk7PuYj+5jbvo1Xfg4i86rlmbn915OgDgNMM6gGcAXT622Uceac+OgAXAIPG4NNfLDIgzIKjjsKnQSb4PruJz3YS06yWElDzS0A5ILg/fDWxfecOzBmIT/KBhQeYHbBVirqFZhdgeJ+6pYl/NoBnBe4MH66A4evqEQGm4nMBiBViLj4ngLmCiojPDeBRYcXEWwC4B+EUXHMqId4KwD0IB21FxFsCCAX50e7lx/pJVjiruCwBQEQ2ejyo6Ku2Xs+F15i01S+K8hbgQ5CvQX4I8VOYkyFOh7kgwiUxLopyWZwbI9wai9gcbRewOXq03hz1jnaTmZzFp+sUwlWP+9hMcAn1AVVQGdIBeAv273OZrz+46P+zxtDH1gfE1gj5EpktgA2AdwUxGJbIDFqeAwAfsXVCqy+SSgHgg6gMR/5WJiDFfyoAVooSAAEQAAEQAAEQAAEQAAH8T/sCmTNKTbdvghkAAAAASUVORK5CYII=",
+	Search = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAGPUlEQVR42u2bXYhVVRTHf+fcmzpNFjNqkjX5RUWh0INkWWJFpVaQEJEWBhnUQy81Sh8+1UtD6UjRQyU+hJAiBEEgEaGWfRAqZn5kFiamlU2gjUzTzHjn/ntoHVie7r1z7z1n7r3NuGBzPu4+e+/1X2uvvfZa+waSGM0UMsrpAgCjHYBsjfoJXImTXBkxAASmXQEwWCaDoZW8ldpIJuVVwDPtaQJwFTAJuNSA7wPOAKeAX4De2DcZA0L/BwAiiUeMNwMLgIXAXGAm0GJMxelvoAv4DtgJfAx8EwNisJEB8AO8BngCeAiYUWV7g8Au4F1gE9Dj7Ee+kQDwUp8MrAYeB8bH6h0FDgGHgZPAaSAHNNmUmAbMBm4AJsa+/RFYA2ywqZC1b9MjSdWU0N0vl/Srzqejkl6VNE9SU5ltTpb0oKTNks7G2vtM0myrl6lyzAVLEubHSFofG+gRSU9KGh/7JiMp60r8OYjVnympU1KPa7tH0mOuvaAeAETMt0ra5gZ3TlJHjPFshQMNrL6X8CxJH1kfebu+nCYI1TDfImm3Y/64pDtijCcdWGjtRM8vSBqUlLM+O1xfNQEgks5YSTsc8/skTU2R8UJARBqxRFKfaZskvZgGCOVWjDrZ4Jj/VtLEtCQxRLnIrosl9TsQ7k9qGMupFDX+iHU6KOmEpLbhsMplgLDUjeMPSVeYpoTDAUDU8CRJXdbpOUnzayT5YiCsdZq4JYkgypX+m67Djjox723RGEn73cqwoFoQyrH6MyT1mvSPSrrYfgvqAIBn8k63PG4v4KCVVcIygiVPmdsaAq/Yri2s1/7dXO8MsN02TgFwO3Cz7RUyaUSEAvO5m4FlxuxxYHOR7W49KAA63f2KNENi0fv5QJt1sMWkn6mj9L0WAOywTRbAIhPYYJHIU8UaALDYrnngA3vfKHH0jGnph/bcBsypNNYZDoHwXLv+DOwz5vMNAkAkiG3u3a0xAVYFQCTlVovkAOy3EFamgTQgEsQBoNvub4yBUzUAkUq12P3hSpGtIXUBJ+x+WgycRABMckvKiQZkXC6KfMoFX8fZb0ESG4BFbyM606B5jYjJbheMHZtWZsjnDHKVzq0aU86tDEFaAPS5+6YGtgGY2gMMVOqklQLAq/3EBmU8Mnatdj1reYZEAERq/jvQb/fTG3T+y+b8FLci5Cpx2EoBcNJAAJgVc5AayQC2AVe6PAKVbIjCEstLL/C9A2BCJctLDSjKQ85xNmB32puhnW59nW8dZhoEgCjjfK9bCb5IwxHyDWx1ar+UOubxC6h/3jzVRTamA+axBmkBENgeYK91cB9wtf1W75Ml0Z7kYfNYA+D9NAMiUSd5YL11cAnQ7mxEvaU/FnjWxtMDbKxU/f+dSKUDkIHFAI9ZTLBX0rX2PqxTTDAKxra7QO1bwxEU9Q2ucJ19UseosA/UdptQzlqOoiqhlBuFzUj60oHwfCxOX8uQeFbS524sK4czL+BRv96mQM5C0Q/UEITAadz62LmBMEmmuNJY/HKXDu+zXF0EQjCMah+13Wn95yT9IGlaUntUjfF5yQ2iX9KyAkClLfWspHes37/s+ro7qFGzAxLRgDpcglKS1kgaF0tpBykwjqTrJH0aO4lyzqbhqqQGuVpDhKTVsUHtlXRPAcAybkkt1mbo6kbvm8zAnXF9/CTpDaeBsuWwahCS5ueWSPotBsRWSYuKDCh0q0oxLblc0tOSDsXa3SZputVZZe/6k4KQRpKyTdJ7+i8dlPSapIWSppSwD03mXD0qaWMBQE8bw2Fs1WlPA4SkByX9Icm7gOeAuwvU+9PiC6csgBmdE2yxvfwUt6X132wC1gLHOP+wZHResN3ygwPAGGAlsI5KzhOmZK39MnSbpLdtvlZKA5L2mH2ZOsTqkk1DE9I8LB0/3NxswYp5lrGZaju3Zqs7YDG8LuAIsAf4CjhYYNeXLxG5TqYJw3SAodh8HyfpMjtqN76EF5mtwLlJpAm18t1L+QWhq1ftyZOhQMjUA4BSW+xgCN+AFEF4ptTxmbT/MFFvituEnL27BfiaAv89yDKyKGJ4nT13mgEtmtobaRoQ909usuddxZIlIxUAXOqcUpmiLCOXfIS4aEZrJGtA4rD4BQAuADAK6B8Ko6hiesQMDQAAAABJRU5ErkJggg==",
+}
+
+function Hide.Decode(text)
+	local native = (type(crypt) == "table" and (crypt.base64decode or crypt.base64_decode)) or base64_decode or base64decode
+	if type(native) == "function" then
+		local ok, result = pcall(native, text)
+		if ok and type(result) == "string" and string.sub(result, 2, 4) == "PNG" then
+			return result
+		end
+	end
+	local alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+	local values = {}
+	for i = 1, 64 do
+		values[string.byte(alphabet, i)] = i - 1
+	end
+	local out, count, pending, bits = {}, 0, 0, 0
+	for i = 1, #text do
+		local value = values[string.byte(text, i)]
+		if value then
+			pending = pending * 64 + value
+			bits += 6
+			if bits >= 8 then
+				bits -= 8
+				local scale = 2 ^ bits
+				count += 1
+				out[count] = string.char(pending // scale)
+				pending %= scale
+			end
+		end
+	end
+	return table.concat(out)
+end
+
+function Hide.Asset(name, data)
+	local cached = Hide.Assets[name]
+	if cached ~= nil then
+		return cached or nil
+	end
+	local load = (type(getcustomasset) == "function" and getcustomasset) or (type(getsynasset) == "function" and getsynasset)
+	if not load or type(writefile) ~= "function" then
+		return nil
+	end
+	local ok, result = pcall(function()
+		local file = "UbunLuaU_" .. name .. ".png"
+		writefile(file, Hide.Decode(data))
+		return load(file)
+	end)
+	Hide.Assets[name] = ok and result or false
+	return ok and result or nil
+end
+
+function Hide.Icon(name)
+	return Hide.Asset("icon_" .. name, Hide.IconData[name])
+end
+
+function Hide.Stash(page)
+	local bin = Hide.Bin
+	if not bin then
+		bin = Create("Folder", {})
+		Hide.Bin = bin
+	end
+	if page.Parent == bin then
+		return
+	end
+	Hide.Scrolls[page] = page.CanvasPosition
+	page.Visible = false
+	if not pcall(function()
+		page.Parent = bin
+	end) then
+		bin.Parent = game:GetService("Lighting")
+		page.Parent = bin
+	end
+end
+
+function Hide.Attach(page, parent)
+	local stashed = Hide.Bin and page.Parent == Hide.Bin
+	local scroll = (stashed and Hide.Scrolls[page]) or page.CanvasPosition
+	page.Parent = parent
+	if scroll then
+		page.CanvasPosition = scroll
+		task.defer(function()
+			if page.Parent == parent then
+				page.CanvasPosition = scroll
+			end
+		end)
+	end
+end
+
+local Mirrored = Keep()
+local MirrorSkip = Keep()
 
 local function MirrorValue(key, value)
 	if key == "Position" then
@@ -1136,7 +1287,7 @@ local function MirrorValue(key, value)
 	return value
 end
 
-local Running = Hide.Keep()
+local Running = Keep()
 local TweenInfos = {}
 local CUBIC, OUT = Enum.EasingStyle.Cubic, Enum.EasingDirection.Out
 
@@ -1158,7 +1309,7 @@ local function Tween(object, props, duration)
 		running.Tween:Cancel()
 	end
 	local time = (duration or 0.2) / max(UbunLuaU.AnimationSpeed, 0.05)
-	if not UbunLuaU.Animations or time <= 0 then
+	if not UbunLuaU.Animations or time <= 0 or (Hide.Bin and object:IsDescendantOf(Hide.Bin)) then
 		for key, value in goal do
 			object[key] = value
 		end
@@ -1590,6 +1741,27 @@ local function BuildTheme(name)
 		Theme.ElementBorder = dark and element:Lerp(BLACK, 0.4) or element:Lerp(text, 0.12)
 		Theme.Track = element:Lerp(text, 0.2)
 	end
+	if explicit.Background then
+		local element = (explicit.Element or overrides.Element) and Theme.Element or bg:Lerp(text, 0.045)
+		local derived = {
+			Element = element,
+			ElementHover = element:Lerp(text, 0.05),
+			ElementBorder = dark and element:Lerp(BLACK, 0.4) or element:Lerp(text, 0.12),
+			Track = element:Lerp(text, 0.2),
+			ToggleBorder = element:Lerp(text, 0.1),
+			Notification = bg:Lerp(text, 0.05),
+			Input = dark and bg:Lerp(BLACK, 0.18) or bg:Lerp(WHITE, 0.8),
+			InputBorder = dark and bg:Lerp(BLACK, 0.35) or bg:Lerp(text, 0.18),
+			Divider = dark and bg:Lerp(BLACK, 0.3) or bg:Lerp(text, 0.1),
+			Border = dark and bg:Lerp(BLACK, 0.5) or bg:Lerp(text, 0.2),
+			TabHover = bg:Lerp(text, 0.05),
+		}
+		for key, value in derived do
+			if not explicit[key] and not overrides[key] then
+				Theme[key] = value
+			end
+		end
+	end
 	if overrides.Text then
 		Theme.SubText = text:Lerp(bg, 0.35)
 		Theme.Placeholder = text:Lerp(bg, 0.55)
@@ -2012,7 +2184,7 @@ local function IsShown(gui)
 		end
 		current = current.Parent
 	end
-	return current ~= nil
+	return current ~= nil and current ~= Hide.Bin
 end
 
 local Hover
@@ -2021,7 +2193,8 @@ do
 		local active, m, isShown = HoverActive, LastMouse, IsShown
 		for gui, leave in active do
 			local p, s = gui.AbsolutePosition, gui.AbsoluteSize
-			if not gui.Parent or not isShown(gui) or m.X < p.X or m.Y < p.Y or m.X > p.X + s.X or m.Y > p.Y + s.Y then
+			local x, y = m.X, m.Y
+			if not gui.Parent or x < p.X or y < p.Y or x > p.X + s.X or y > p.Y + s.Y or not isShown(gui) then
 				leave()
 			end
 		end
@@ -2123,10 +2296,16 @@ local function FitLabels(element, control, gap: number?)
 	local function fit()
 		local width = control.AbsoluteSize.X / max(element.Window:GetScale(), 0.01)
 		if width > 0 then
-			element.Labels.Size = udim2(1, -floor(width + (gap or 12) + 0.5), 0, 0)
+			local offset = -floor(width + (gap or 12) + 0.5)
+
+			if abs(element.Labels.Size.X.Offset - offset) > 1 then
+				element.Labels.Size = udim2(1, offset, 0, 0)
+			end
 		end
 	end
-	control:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
+	control:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+		Schedule(fit, fit)
+	end)
 	fit()
 end
 
@@ -2174,11 +2353,36 @@ local ActiveDrag
 local Keybinds = {}
 local KeyListener, KeyListenerOwner
 
-local function BeginDrag(input, onMove, onEnd)
-	if ActiveDrag and ActiveDrag.End then
-		pcall(ActiveDrag.End)
+local function EndDrag(expected)
+	local drag = ActiveDrag
+	if not drag or (expected and drag ~= expected) then
+		return
 	end
-	ActiveDrag = { Input = input, Mouse = input.UserInputType == INPUT.MouseButton1, Move = onMove, End = onEnd }
+	ActiveDrag = nil
+	if drag.Watch then
+		drag.Watch:Disconnect()
+	end
+	if drag.End then
+		local ok, err = pcall(drag.End)
+		if not ok then
+			warn("[Ubun-LuaU] Drag error: " .. tostring(err))
+		end
+	end
+end
+
+local function BeginDrag(input, onMove, onEnd)
+	EndDrag()
+	local drag = { Input = input, Mouse = input.UserInputType == INPUT.MouseButton1, Move = onMove, End = onEnd }
+	ActiveDrag = drag
+
+	pcall(function()
+		drag.Watch = input.Changed:Connect(function()
+			local state = input.UserInputState
+			if state == Enum.UserInputState.End or state == Enum.UserInputState.Cancel then
+				EndDrag(drag)
+			end
+		end)
+	end)
 	if onMove then
 		onMove(input.Position)
 	end
@@ -2203,11 +2407,21 @@ do
 	end)
 
 	Connect(UserInputService.InputChanged, function(input)
-		if input.UserInputType == INPUT.MouseMovement then
-			LastMouse = vector2(input.Position.X, input.Position.Y)
+		local mouse = input.UserInputType == INPUT.MouseMovement
+		if mouse then
+			local position = input.Position
+			LastMouse = vector2(position.X, position.Y)
 		end
 		local drag = ActiveDrag
-		if drag and drag.Move and ((drag.Mouse and input.UserInputType == INPUT.MouseMovement) or input == drag.Input) then
+		if drag and drag.Mouse and mouse then
+
+			local ok, down = pcall(UserInputService.IsMouseButtonPressed, UserInputService, INPUT.MouseButton1)
+			if ok and not down then
+				EndDrag(drag)
+				return
+			end
+		end
+		if drag and drag.Move and ((drag.Mouse and mouse) or input == drag.Input) then
 			drag.Move(input.Position)
 		end
 	end)
@@ -2244,13 +2458,14 @@ do
 		end
 	end)
 
+	Connect(UserInputService.WindowFocusReleased, function()
+		EndDrag()
+	end)
+
 	Connect(UserInputService.InputEnded, function(input)
 		local drag = ActiveDrag
 		if drag and (input == drag.Input or (drag.Mouse and input.UserInputType == INPUT.MouseButton1)) then
-			ActiveDrag = nil
-			if drag.End then
-				drag.End()
-			end
+			EndDrag(drag)
 		end
 		if UbunLuaU.Unloaded or KeyListener then
 			return
@@ -2267,10 +2482,21 @@ local Notices = { Count = 0 }
 
 local NotifyTop, PlaceNotifications, ExternalScale, SyncNotifyScale, EnsureGui
 
+Notices.Spots = {
+	TopLeft = { 0, 0, "Top left" }, Top = { 0.5, 0, "Top middle" }, TopRight = { 1, 0, "Top right" },
+	BottomLeft = { 0, 1, "Bottom left" }, BottomCenter = { 0.5, 1, "Bottom middle" }, BottomRight = { 1, 1, "Bottom right" },
+}
+
 local Peers = {}
 do
 	local TOP_ORDER = 2147483647
-	local env = type(getgenv) == "function" and getgenv() or shared
+	local env = shared
+	if type(getgenv) == "function" then
+		local ok, result = pcall(getgenv)
+		if ok and type(result) == "table" then
+			env = result
+		end
+	end
 	local hub = env.UbunLuaUHub
 	if type(hub) ~= "table" then
 		hub = { Slots = {} }
@@ -2337,11 +2563,13 @@ do
 		end
 	end
 
-	function Peers.Below(top: boolean, offset: number): number
+	function Peers.Below(spot: string, top: boolean, offset: number): number
 		local mine = Peers.Slot()
 		local result = top and offset or 0
 		each(function(peer)
-			if peer.Slot < mine and peer.AtTop == top then
+
+			local theirs = peer.AtTop == true and "Top" or peer.AtTop == false and "BottomRight" or peer.AtTop
+			if peer.Slot < mine and theirs == spot then
 				if top then
 					result = max(result, peer.Bottom)
 				elseif peer.Height > 0 then
@@ -2352,7 +2580,7 @@ do
 		return result
 	end
 
-	function Peers.Report(top: boolean, height: number, bottom: number)
+	function Peers.Report(top: string, height: number, bottom: number)
 		local me = Peers.Self
 		if me and (me.AtTop ~= top or me.Height ~= height or me.Bottom ~= bottom) then
 			me.AtTop, me.Height, me.Bottom = top, height, bottom
@@ -2499,8 +2727,16 @@ do
 		end)
 	end
 
+	function Notices.Spot(value: string?): string
+		local name = value or UbunLuaU.NotificationPosition
+		if name == "Bottom" then
+			return "BottomRight"
+		end
+		return Notices.Spots[name] and name or "Top"
+	end
+
 	function NotifyTop()
-		return UbunLuaU.NotificationPosition ~= "Bottom"
+		return Notices.Spots[Notices.Spot()][2] == 0
 	end
 
 	local function NotifyOffset()
@@ -2517,21 +2753,32 @@ do
 		if not Notices.Holder then
 			return
 		end
-		local top = NotifyTop()
+		local spot = Notices.Spot()
+		local x, y = Notices.Spots[spot][1], Notices.Spots[spot][2]
+		local top = y == 0
 		local height = Notices.List.AbsoluteContentSize.Y
 		local offset = NotifyOffset()
-		local below = Peers.Below(top, offset)
-		local target = top and udim2(0.5, 0, 0, below) or udim2(1, -16, 1, -16 - below)
+
+		if top and x ~= 0.5 then
+			offset = max(offset, GuiService:GetGuiInset().Y + 4)
+		end
+		local below = Peers.Below(spot, top, offset)
+		local margin = 16 - 32 * x
+		local target = udim2(x, margin, y, top and below or -16 - below)
 		if Notices.Target ~= target then
 			local first = Notices.Target == nil
 			Notices.Target = target
-			Set(Notices.Holder, { AnchorPoint = top and vector2(0.5, 0) or vector2(1, 1) })
+			Set(Notices.Holder, { AnchorPoint = vector2(x, y) })
 			Tween(Notices.Holder, { Position = target }, first and 0 or 0.3)
+			for _, child in ipairs(Notices.Holder:GetChildren()) do
+				if child:IsA("Frame") then
+					child.LayoutOrder = top and -abs(child.LayoutOrder) or abs(child.LayoutOrder)
+				end
+			end
 		end
 		Notices.List.VerticalAlignment = top and Enum.VerticalAlignment.Top or Enum.VerticalAlignment.Bottom
-		Notices.List.HorizontalAlignment = top and Enum.HorizontalAlignment.Center
-			or Enum.HorizontalAlignment[Mirrored[Notices.List] and "Left" or "Right"]
-		Peers.Report(top, height, height > 0 and below + height + 8 or (top and offset or 0))
+		Notices.List.HorizontalAlignment = Enum.HorizontalAlignment[x == 0 and "Left" or x == 1 and "Right" or "Center"]
+		Peers.Report(spot, height, height > 0 and below + height + 8 or (top and offset or 0))
 	end
 
 	function ExternalScale()
@@ -2593,6 +2840,7 @@ do
 			ZIndex = 100,
 			Parent = Gui,
 		})
+		MirrorSkip[Notices.Holder] = "self"
 		Notices.Scale = Create("UIScale", { Parent = Notices.Holder })
 		Notices.List = List(Notices.Holder, 8)
 		Notices.Target = nil
@@ -2613,6 +2861,28 @@ do
 		end)
 		return Gui
 	end
+end
+
+local function AutoCanvas(window, frame: ScrollingFrame, content: Instance, property: string, extra: number)
+	local function update()
+
+		if not window.Gui or not frame:IsDescendantOf(window.Gui) then
+			return
+		end
+		local scale = max(window.UIScale.Scale, 0.01)
+		local height = math.ceil((content :: any)[property].Y / scale + extra - 0.01)
+		if frame.CanvasSize.Y.Offset ~= height then
+			frame.CanvasSize = fromOffset(0, height)
+		end
+	end
+	local function queue()
+		Schedule(update, update)
+	end
+	content:GetPropertyChangedSignal(property):Connect(queue)
+	frame:GetPropertyChangedSignal("AbsoluteSize"):Connect(queue)
+	frame:GetPropertyChangedSignal("Visible"):Connect(queue)
+	frame.AncestryChanged:Connect(queue)
+	queue()
 end
 
 local Tooltip = { Token = 0 }
@@ -2703,7 +2973,9 @@ function UbunLuaU:Notify(config: (NotifyConfig | string)?)
 	if duration == nil then
 		duration = 5
 	end
-	local hidden = NotifyTop() and fromOffset(0, -14) or fromOffset(UbunLuaU.RightToLeft and -36 or 36, 0)
+
+	local spot = Notices.Spots[Notices.Spot()]
+	local hidden = spot[1] == 0.5 and fromOffset(0, spot[2] == 0 and -14 or 14) or fromOffset(spot[1] == 0 and -36 or 36, 0)
 
 	local wrap = Create("Frame", {
 		Name = "Notification",
@@ -2984,10 +3256,13 @@ function UbunLuaU:Notify(config: (NotifyConfig | string)?)
 			notification:Close()
 		end
 	end)
-	fader:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+	local function resizeWrap()
 		if notification.Shown and not notification.Closed then
 			wrap.Size = udim2(1, 0, 0, measure())
 		end
+	end
+	fader:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+		Schedule(resizeWrap, resizeWrap)
 	end)
 
 	spawn(function()
@@ -3908,6 +4183,7 @@ function Toggle:AddSubOptions()
 		AutomaticSize = self.Value and AUTO.Y or AUTO.None,
 		ClipsDescendants = true,
 		LayoutOrder = 2,
+		Visible = self.Value,
 		Parent = self.Stack,
 	})
 	local inner = Create("Frame", { Name = "Inner", BackgroundTransparency = 1, Size = udim2(1, 0, 0, 0), AutomaticSize = AUTO.Y, Parent = body })
@@ -3935,6 +4211,9 @@ function Toggle:_ShowSubOptions()
 	end
 	self._subToken += 1
 	local token, open = self._subToken, self.Value
+	if open then
+		body.Visible = true
+	end
 	local height = floor(self._subInner.AbsoluteSize.Y / self.Window:GetScale() + 0.5)
 	body.AutomaticSize = AUTO.None
 	if open then
@@ -3948,7 +4227,12 @@ function Toggle:_ShowSubOptions()
 		end)
 	else
 		body.Size = udim2(1, 0, 0, height)
-		Tween(body, { Size = udim2(1, 0, 0, 0) }, 0.3)
+		local _, time = Tween(body, { Size = udim2(1, 0, 0, 0) }, 0.3)
+		delay(time, function()
+			if token == self._subToken and not self.Value then
+				body.Visible = false
+			end
+		end)
 	end
 end
 
@@ -4304,6 +4588,7 @@ do
 			Size = udim2(1, 0, 0, 0),
 			ClipsDescendants = true,
 			LayoutOrder = 2,
+			Visible = false,
 			Parent = element.Stack,
 		})
 		local inner = Create("Frame", { Name = "Inner", BackgroundTransparency = 1, Size = fromScale(1, 1), Parent = body })
@@ -4387,13 +4672,13 @@ do
 			Position = fromOffset(0, top),
 			Size = udim2(1, 0, 0, 0),
 			CanvasSize = udim2(),
-			AutomaticCanvasSize = AUTO.Y,
+			VerticalScrollBarInset = Enum.ScrollBarInset.Always,
 			ScrollBarThickness = 2,
 			ScrollingDirection = Enum.ScrollingDirection.Y,
 			Parent = inner,
 		})
 		Bind(list, { ScrollBarImageColor3 = "SubText" })
-		List(list, 2)
+		AutoCanvas(element.Window, list, List(list, 2), "AbsoluteContentSize", 0)
 		element._empty = Text(inner, "No options", 12, "Regular", "Placeholder", {
 			Position = fromOffset(4, top),
 			Size = udim2(1, -8, 0, 30),
@@ -4508,6 +4793,14 @@ do
 			row.Button:Destroy()
 		end
 		clear(self.Rows)
+		self._stale = not self.Opened
+		if self._stale then
+			local count = #self.Values
+			self._count = count
+			self._empty.Visible = count == 0
+			self._list.Visible = count > 0
+			return
+		end
 		for index, value in ipairs(self.Values) do
 			local row = { Value = value, Hovered = false }
 			local button = Create("TextButton", {
@@ -4628,7 +4921,8 @@ do
 		local count = self._count or #self.Rows
 		local listHeight = count > 0 and min(count * 30 + (count - 1) * 2, self.MaxHeight) or 30
 		self._list.Size = udim2(1, 0, 0, listHeight)
-		Tween(self._body, { Size = udim2(1, 0, 0, self.Opened and (self._top + listHeight + 14) or 0) }, time or 0.35)
+		local _, duration = Tween(self._body, { Size = udim2(1, 0, 0, self.Opened and (self._top + listHeight + 14) or 0) }, time or 0.35)
+		return duration
 	end
 
 	function Dropdown:SetOpen(state)
@@ -4636,9 +4930,23 @@ do
 		if not self.Opened and self._search and self._search.Text ~= "" then
 			self._search.Text = ""
 		end
-		self:_Resize()
+		self._foldToken = (self._foldToken or 0) + 1
+		local token = self._foldToken
+		if self.Opened then
+			self._body.Visible = true
+			if self._stale then
+				self:_Build()
+			end
+		end
+		local time = self:_Resize()
 		if self.Opened then
 			self:_ScrollToSelection()
+		else
+			delay(time, function()
+				if token == self._foldToken then
+					self._body.Visible = false
+				end
+			end)
 		end
 		Tween(self._chevron, { Rotation = self.Opened and 180 or 0 }, 0.3)
 		return self
@@ -4655,7 +4963,15 @@ do
 				if row.Value == self.Value then
 					local height = self._list.Size.Y.Offset
 					local top = max((index - 1) * 32 - (height - 30) / 2, 0)
-					self._list.CanvasPosition = vector2(0, min(top, max(self._count * 32 - 2 - height, 0)))
+					local scale = self.Window.UIScale.Scale
+					local target = vector2(0, min(top, max(self._count * 32 - 2 - height, 0)) * scale)
+					local list = self._list
+
+					delay(0.05, function()
+						if list.Parent then
+							list.CanvasPosition = target
+						end
+					end)
 					return
 				end
 			end
@@ -4846,25 +5162,35 @@ function Container:AddInput(a, b)
 		Parent = frame,
 	})
 	Bind(box, { TextColor3 = "Text", PlaceholderColor3 = "Placeholder" })
+	local placeCounter
 	if element.MaxLength then
-		local right = opts.Clearable == false and 8 or 30
 		local room = (#tostring(element.MaxLength) * 2 + 1) * 7
-		box.Size = udim2(1, -(10 + right + room + 6), 1, 0)
 		element._counter = Text(frame, (utf8.len(element.Value) or #element.Value) .. "/" .. element.MaxLength, 11, "Regular", "Placeholder", {
 			Name = "Counter",
 			AnchorPoint = vector2(1, 0.5),
-			Position = udim2(1, -right, 0.5, 0),
 			Size = fromOffset(room, 20),
 			TextXAlignment = XALIGN.Right,
 			ZIndex = 2,
 		})
+		local current
+		function placeCounter()
+			local right = (opts.Clearable ~= false and box.Text ~= "") and 30 or 8
+			if right ~= current then
+				local time = current and 0.2 or 0
+				current = right
+				box.Size = udim2(1, -(10 + right + room + 6), 1, 0)
+				Tween(element._counter, { Position = udim2(1, -right, 0.5, 0) }, time)
+			end
+		end
+		placeCounter()
 	end
 
+	local showClear
 	if opts.Clearable ~= false then
 		local clearButton = Create("TextButton", {
 			Name = "Clear",
-			AnchorPoint = vector2(1, 0.5),
-			Position = udim2(1, -5, 0.5, 0),
+			AnchorPoint = vector2(0.5, 0.5),
+			Position = udim2(1, -16, 0.5, 0),
 			Size = fromOffset(22, 22),
 			BackgroundTransparency = 1,
 			ZIndex = 3,
@@ -4881,6 +5207,31 @@ function Container:AddInput(a, b)
 			end
 		end)
 		element._clear = clearButton
+		local shown, token = element.Value ~= "", 0
+		local pop = Create("UIScale", { Scale = shown and 1 or 0, Parent = clearButton })
+		function showClear(state)
+			if state == shown then
+				return
+			end
+			shown = state
+			token += 1
+			local current = token
+			if state then
+				clearButton.Visible = true
+				Tween(pop, { Scale = 1 }, 0.2)
+				return
+			end
+			local _, time = Tween(pop, { Scale = 0 }, 0.15)
+			if time == 0 then
+				clearButton.Visible = false
+				return
+			end
+			delay(time, function()
+				if current == token then
+					clearButton.Visible = false
+				end
+			end)
+		end
 	end
 
 	box.Focused:Connect(function()
@@ -4906,10 +5257,11 @@ function Container:AddInput(a, b)
 		end
 	end)
 	box:GetPropertyChangedSignal("Text"):Connect(function()
-		if element._clear then
-			element._clear.Visible = box.Text ~= ""
+		if showClear then
+			showClear(box.Text ~= "")
 		end
-		if element._counter then
+		if placeCounter then
+			placeCounter()
 			element._counter.Text = (utf8.len(box.Text) or #box.Text) .. "/" .. element.MaxLength
 		end
 		if element._setting then
@@ -4947,9 +5299,6 @@ function Input:SetValue(text, silent)
 		self._setting = true
 		self._box.Text = text
 		self._setting = false
-	end
-	if self._clear then
-		self._clear.Visible = text ~= ""
 	end
 	if text == self.Value then
 		return self
@@ -5030,12 +5379,18 @@ do
 			local scale = max(element.Window:GetScale(), 0.01)
 			local width = pill.AbsoluteSize.X / scale
 			if width > 0 then
-				Set(element._mode, { Position = udim2(1, -(width + 8), 0.5, 0) })
-				element.Labels.Size = udim2(1, -floor(width + element._mode.AbsoluteSize.X / scale + 20.5), 0, 0)
+				local offset = -floor(width + element._mode.AbsoluteSize.X / scale + 20.5)
+				if abs(element.Labels.Size.X.Offset - offset) > 1 then
+					Set(element._mode, { Position = udim2(1, -(width + 8), 0.5, 0) })
+					element.Labels.Size = udim2(1, offset, 0, 0)
+				end
 			end
 		end
-		pill:GetPropertyChangedSignal("AbsoluteSize"):Connect(place)
-		element._mode:GetPropertyChangedSignal("AbsoluteSize"):Connect(place)
+		local function queuePlace()
+			Schedule(place, place)
+		end
+		pill:GetPropertyChangedSignal("AbsoluteSize"):Connect(queuePlace)
+		element._mode:GetPropertyChangedSignal("AbsoluteSize"):Connect(queuePlace)
 
 		local held, skipClick = 0, false
 		local function modeInput(input)
@@ -5243,9 +5598,10 @@ do
 
 	local lastRainbow = 0
 	function RainbowTick(dt)
-		local any, emit = false, clock() - lastRainbow > 1 / 30
+		local now = clock()
+		local any, emit = false, now - lastRainbow > 1 / 30
 		if emit then
-			lastRainbow = clock()
+			lastRainbow = now
 		end
 		for picker in Pickers do
 			if picker.Rainbow and picker.Frame.Parent then
@@ -5303,6 +5659,7 @@ do
 			Size = udim2(1, 0, 0, 0),
 			ClipsDescendants = true,
 			LayoutOrder = 2,
+			Visible = false,
 			Parent = element.Stack,
 		})
 		local inner = Create("Frame", { Name = "Inner", BackgroundTransparency = 1, Size = fromScale(1, 1), Parent = body })
@@ -5537,9 +5894,13 @@ do
 
 	function ColorPicker:_Render()
 		local ui = self._ui
-		self._hexLabel.Text = "#" .. string.upper(self.Value:ToHex())
+		local hex = "#" .. string.upper(self.Value:ToHex())
+		self._hexLabel.Text = hex
 		ui.Swatch.BackgroundColor3 = self.Value
 		ui.Swatch.BackgroundTransparency = self.Transparency or 0
+		if not self.Opened then
+			return
+		end
 		ui.SV.BackgroundColor3 = HSV(self.Hue, 1, 1)
 		ui.SVCursor.Position = fromScale(self.Sat, 1 - self.Vib)
 		ui.SVCursor.BackgroundColor3 = self.Value
@@ -5549,7 +5910,7 @@ do
 			ui.AlphaCursor.Position = fromScale(self.Transparency or 0, 0.5)
 		end
 		if not ui.Hex:IsFocused() then
-			ui.Hex.Text = "#" .. string.upper(self.Value:ToHex())
+			ui.Hex.Text = hex
 		end
 		if not ui.RGB:IsFocused() then
 			local v = self.Value
@@ -5634,7 +5995,20 @@ do
 
 	function ColorPicker:SetOpen(state)
 		self.Opened = state and true or false
-		Tween(self._body, { Size = udim2(1, 0, 0, self.Opened and self._height or 0) }, 0.35)
+		self._foldToken = (self._foldToken or 0) + 1
+		local token = self._foldToken
+		if self.Opened then
+			self._body.Visible = true
+			self:_Render()
+		end
+		local _, time = Tween(self._body, { Size = udim2(1, 0, 0, self.Opened and self._height or 0) }, 0.35)
+		if not self.Opened then
+			delay(time, function()
+				if token == self._foldToken then
+					self._body.Visible = false
+				end
+			end)
+		end
 		Refresh(self._swatchStroke, 0.2)
 		return self
 	end
@@ -5813,6 +6187,192 @@ function Segmented:_Load(value)
 	self:SetValue(value)
 end
 
+do
+	local MARGIN, WIDTH, HEIGHT = 8, 64, 24
+	local PositionPicker = Class()
+
+	local function place(x, y)
+		return udim2(x, MARGIN - 2 * MARGIN * x, y, MARGIN - 2 * MARGIN * y)
+	end
+
+	function PositionPicker:_Mark(name)
+		local old = self._hot
+		if old == name then
+			return
+		end
+		self._hot = name
+		if old then
+			RefreshTree(self._spots[old], 0.15)
+		end
+		RefreshTree(self._spots[name], 0.15)
+	end
+
+	function PositionPicker:_Snap(instant)
+		local spot = Notices.Spots[self.Value]
+		self:_Mark(self.Value)
+		self._name.Text = spot[3]
+		Tween(self._card, { AnchorPoint = vector2(spot[1], spot[2]), Position = place(spot[1], spot[2]) }, instant and 0 or 0.3)
+	end
+
+	function PositionPicker:SetValue(value, silent)
+		if value ~= "Bottom" and not Notices.Spots[value] then
+			return self
+		end
+		value = Notices.Spot(value)
+		if value == self.Value then
+			return self
+		end
+		self.Value = value
+		self:_Snap()
+		if silent then
+			self:_Quiet()
+		else
+			self:_Emit(value)
+		end
+		return self
+	end
+
+	function PositionPicker:_Save()
+		return self.Value
+	end
+
+	function PositionPicker:_Load(value)
+		self:SetValue(value)
+	end
+
+	function PositionPicker:_Drag(input)
+		if self.Locked or not IsPointer(input) then
+			return
+		end
+		local pad, card = self._pad, self._card
+		local scale = max(self.Window.UIScale.Scale, 0.01)
+		local size = pad.AbsoluteSize / scale
+		local start = input.Position
+		local grab
+
+		local point = vector2(start.X, start.Y)
+		local corner, extent = card.AbsolutePosition, card.AbsoluteSize
+		if point.X >= corner.X and point.X <= corner.X + extent.X and point.Y >= corner.Y and point.Y <= corner.Y + extent.Y then
+			grab = corner + extent / 2 - point
+		else
+			grab = vector2(0, 0)
+		end
+
+		local target = self.Value
+		local function move(position)
+			local at = (vector2(position.X, position.Y) + grab - pad.AbsolutePosition) / scale
+			local x = clamp(at.X, WIDTH / 2, max(size.X - WIDTH / 2, WIDTH / 2))
+			local y = clamp(at.Y, HEIGHT / 2, max(size.Y - HEIGHT / 2, HEIGHT / 2))
+			Set(card, { AnchorPoint = vector2(0.5, 0.5), Position = fromOffset(x, y) })
+			local column = at.X < size.X / 3 and "Left" or at.X > size.X * 2 / 3 and "Right" or "Middle"
+			if at.Y < size.Y / 2 then
+				target = column == "Middle" and "Top" or "Top" .. column
+			else
+				target = column == "Middle" and "BottomCenter" or "Bottom" .. column
+			end
+			self:_Mark(target)
+		end
+
+		BeginDrag(input, move, function()
+			SetScrolling(self, true)
+			if target ~= self.Value then
+				self:SetValue(target)
+			else
+				self:_Snap()
+			end
+
+			if self._sample then
+				self._sample:Close()
+			end
+			self._sample = UbunLuaU:Notify({
+				Title = "Notification preview",
+				Content = Notices.Spots[self.Value][3],
+				Duration = 2,
+			})
+		end)
+		SetScrolling(self, false)
+	end
+
+	function Container:AddNotificationPosition(a, b)
+		local opts = Args(a, b)
+		opts.Title = opts.Title or "Notification position"
+		opts._padBottom = 6
+		local element = setmetatable(Card(self, opts, "PositionPicker", false), PositionPicker)
+		element.Value = Notices.Spot(opts.Default)
+
+		local rail = Create("Frame", {
+			Name = "Rail",
+			BackgroundTransparency = 1,
+			Size = udim2(1, 0, 0, 162),
+			LayoutOrder = 2,
+			Parent = element.Stack,
+		})
+		Padding(rail, 0, 14, 12, 14)
+		local pad = Create("TextButton", { Name = "Screen", Text = "", AutoButtonColor = false, Size = fromScale(1, 1), Parent = rail })
+
+		MirrorSkip[pad] = "all"
+		Corner(pad, 8)
+		Bind(pad, { BackgroundColor3 = "Background" })
+		Stroke(pad, "ElementBorder")
+
+		element._spots = {}
+		for name, spot in Notices.Spots do
+			local marker = Create("Frame", {
+				Name = name,
+				AnchorPoint = vector2(spot[1], spot[2]),
+				Position = place(spot[1], spot[2]),
+				Size = fromOffset(WIDTH, HEIGHT),
+				Parent = pad,
+			})
+			Corner(marker, 6)
+			Bind(marker, {
+				BackgroundColor3 = "Accent",
+				BackgroundTransparency = function()
+					return element._hot == name and 0.75 or 1
+				end,
+			})
+			Stroke(marker, function()
+				return element._hot == name and Theme.Accent or Theme.ElementBorder
+			end)
+			element._spots[name] = marker
+		end
+
+		element._name = Text(pad, "", 12, "Medium", "Text", {
+			AnchorPoint = vector2(0.5, 0.5),
+			Position = udim2(0.5, 0, 0.5, -8),
+			Size = udim2(1, -16, 0, 14),
+			TextXAlignment = XALIGN.Center,
+		})
+		Text(pad, "Drag the card to move", 11, "Regular", "SubText", {
+			AnchorPoint = vector2(0.5, 0.5),
+			Position = udim2(0.5, 0, 0.5, 8),
+			Size = udim2(1, -16, 0, 14),
+			TextXAlignment = XALIGN.Center,
+		})
+
+		local card = Create("Frame", { Name = "Sample", Size = fromOffset(WIDTH, HEIGHT), ZIndex = 3, Parent = pad })
+		Corner(card, 6)
+		Bind(card, { BackgroundColor3 = "Notification" })
+		Stroke(card, "Accent")
+		local dot = Create("Frame", { Position = fromOffset(6, 6), Size = fromOffset(12, 12), ZIndex = 3, Parent = card })
+		Corner(dot, PILL)
+		Bind(dot, { BackgroundColor3 = "Accent" })
+		for row, width in { 34, 24 } do
+			local line = Create("Frame", { Position = fromOffset(23, row * 7 - 1), Size = fromOffset(width, 3), ZIndex = 3, Parent = card })
+			Corner(line, PILL)
+			Bind(line, { BackgroundColor3 = row == 1 and "Text" or "SubText" })
+		end
+
+		element._pad, element._card = pad, card
+		element:_Snap(true)
+		pad.InputBegan:Connect(function(input)
+			element:_Drag(input)
+		end)
+		Register(element)
+		return element
+	end
+end
+
 function Container:AddProgress(a, b)
 	local opts = Args(a, b)
 	opts._padBottom = 4
@@ -5953,9 +6513,14 @@ function Container:AddStepper(a, b)
 	})
 	local function widen()
 		local width = sizer.AbsoluteSize.X / max(element.Window:GetScale(), 0.01)
-		capsule.Size = fromOffset(clamp(floor(width + 72.5), 116, 180), 30)
+		local target = clamp(floor(width + 72.5), 116, 180)
+		if abs(capsule.Size.X.Offset - target) > 1 then
+			capsule.Size = fromOffset(target, 30)
+		end
 	end
-	sizer:GetPropertyChangedSignal("AbsoluteSize"):Connect(widen)
+	sizer:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+		Schedule(widen, widen)
+	end)
 	widen()
 	FitLabels(element, capsule)
 
@@ -6123,23 +6688,35 @@ function Container:AddLabel(text, opts)
 end
 
 function Container:AddDivider()
+	local boxes = self._boxes
 	local frame = Create("Frame", {
 		Name = "Divider",
 		BackgroundTransparency = 1,
-		Size = udim2(1, 0, 0, 9),
+		Size = udim2(1, 0, 0, 12),
 		LayoutOrder = NextOrder(self),
-		Parent = self.Holder,
+		Parent = boxes and self.Inner or self.Holder,
 	})
-	local line = Create("Frame", {
-		AnchorPoint = vector2(0, 0.5),
-		Position = udim2(0, 4, 0.5, 0),
-		Size = udim2(1, -8, 0, 1),
-		Parent = frame,
-	})
-	Bind(line, { BackgroundColor3 = "Divider" })
+	local box = boxes and self:_AddBox(frame)
 	local object = {
 		Frame = frame,
 		Destroy = function()
+			for index, entry in ipairs(boxes or {}) do
+				if entry.Frame == box then
+					local previous = boxes[index - 1].Frame
+					for _, child in ipairs(box:GetChildren()) do
+						if child:IsA("GuiObject") then
+							child.Parent = previous
+						end
+					end
+					if self.Holder == box then
+						self.Holder = previous
+					end
+					remove(boxes, index)
+					box:Destroy()
+					self:_QueueSeparators()
+					break
+				end
+			end
 			frame:Destroy()
 		end,
 	}
@@ -6179,7 +6756,39 @@ do
 		["12-24"] = { "It's Christmas Eve, %s!", "Almost time." },
 		["12-25"] = { "Merry Christmas, %s!", "Hope you got something nice." },
 		["12-31"] = { "Happy New Year's Eve, %s!", "Last day of the year." },
+		["2-29"] = { "Happy Leap Day, %s!", "A bonus day, use it well." },
+		["3-14"] = { "Happy Pi Day, %s!", "3.14159 and counting." },
+		["3-17"] = { "Happy St. Patrick's Day, %s!", "May luck be on your side." },
+		["4-1"] = { "Happy April Fools, %s!", "Trust nothing today." },
+		["4-22"] = { "Happy Earth Day, %s!", "Be kind to the planet." },
+		["5-4"] = { "May the 4th be with you, %s!", "Use the force wisely." },
+		["6-21"] = { "Happy Music Day, %s!", "Play something good." },
+		["7-30"] = { "Happy Friendship Day, %s!", "Say hi to a friend." },
+		["8-8"] = { "Happy Cat Day, %s!", "Meow." },
+		["8-26"] = { "Happy Dog Day, %s!", "Woof." },
+		["9-19"] = { "Ahoy, %s!", "It's Talk Like a Pirate Day." },
+		["10-1"] = { "Happy Coffee Day, %s!", "Fuel up." },
+		["12-26"] = { "Happy Boxing Day, %s!", "Enjoy the leftovers." },
 	}
+
+	local Easter = { "Happy Easter, %s!", "Happy egg hunting." }
+	local Thanksgiving = { "Happy Thanksgiving, %s!", "Lots to be thankful for." }
+
+	local function MovableHoliday(now)
+		local month, day = now.month, now.day
+		if month == 11 then
+			return if now.wday == 5 and day >= 22 and day <= 28 then Thanksgiving else nil
+		end
+		if month ~= 3 and month ~= 4 then
+			return nil
+		end
+		local year = now.year or os.date("*t").year
+		local a, b, c = year % 19, floor(year / 100), year % 100
+		local h = (19 * a + b - floor(b / 4) - floor((b - floor((b + 8) / 25) + 1) / 3) + 15) % 30
+		local l = (32 + 2 * (b % 4) + 2 * floor(c / 4) - h - c % 4) % 7
+		local n = h + l - 7 * floor((a + 11 * h + 22 * l) / 451) + 114
+		return if month == floor(n / 31) and day == n % 31 + 1 then Easter else nil
+	end
 
 	local function GreetingText(name, now)
 		local hour = now.hour
@@ -6199,7 +6808,7 @@ do
 		else
 			title, line = "Good night, %s", "One more round before bed?"
 		end
-		local holiday = Holidays[now.month .. "-" .. now.day]
+		local holiday = MovableHoliday(now) or Holidays[now.month .. "-" .. now.day]
 		if holiday then
 			title, line = holiday[1], holiday[2]
 		elseif hour >= 7 then
@@ -6214,7 +6823,7 @@ do
 		local date = Weekdays[now.wday] .. ", " .. now.day .. " " .. Months[now.month]
 		return (string.gsub(title, "%%s", function()
 			return name
-		end)), date .. "  ·  " .. line
+		end)), date .. "  |  " .. line
 	end
 
 	function Container:AddGUI(opts)
@@ -6798,57 +7407,114 @@ function Tab:AddSection(title, opts)
 		BackgroundTransparency = 1,
 		Size = udim2(1, 0, 0, 0),
 		AutomaticSize = AUTO.Y,
+		Visible = section.Opened,
 		Parent = content,
 	})
+	section.Frame, section.Content, section.Inner = frame, content, inner
 	if section.Boxed then
-		inner.BackgroundTransparency = 0
-		Corner(inner, 12)
-		Stroke(inner, "ElementBorder")
-		Bind(inner, { BackgroundColor3 = "Element" })
-		BindAlpha(inner, "BackgroundTransparency", function()
-			return clamp(Theme.ElementTransparency + Clearness() * 0.6, 0, 0.95)
-		end)
 		List(inner, 0)
+		section._boxes = {}
+		local box = section:_AddBox()
+		section._empty = Text(box, "Nobody here but us chickens!", 13, "Regular", "SubText", {
+			Size = udim2(1, 0, 0, 44),
+			TextWrapped = true,
+			TextXAlignment = XALIGN.Center,
+			LayoutOrder = 2147483647,
+		})
 	else
 		List(inner, 8)
+		Container._Chickens(inner)
+		section.Holder = inner
 	end
-
-	Container._Chickens(inner, nil, section.Boxed and function()
-		section:_QueueSeparators()
-	end or nil)
-	section.Frame, section.Content, section.Holder = frame, content, inner
 	insert(self._sections, section)
 	Adopt(frame)
 	return section
+end
+
+function Section:_AddBox(spacer)
+	local box = Create("Frame", {
+		Name = "Box",
+		Size = udim2(1, 0, 0, 0),
+		AutomaticSize = AUTO.Y,
+		LayoutOrder = NextOrder(self),
+		Parent = self.Inner,
+	})
+	Corner(box, 12)
+	Stroke(box, "ElementBorder")
+	Bind(box, { BackgroundColor3 = "Element" })
+	BindAlpha(box, "BackgroundTransparency", function()
+		return clamp(Theme.ElementTransparency + Clearness() * 0.6, 0, 0.95)
+	end)
+	List(box, 0)
+
+	local function queue()
+		self:_QueueSeparators()
+	end
+	box.ChildAdded:Connect(function(child)
+		if child:IsA("GuiObject") then
+			child:GetPropertyChangedSignal("Visible"):Connect(queue)
+			queue()
+		end
+	end)
+	box.ChildRemoved:Connect(queue)
+
+	insert(self._boxes, { Frame = box, Spacer = spacer })
+	self.Holder = box
+	Adopt(box)
+	return box
 end
 
 function Section:_UpdateSeparators()
 	if not self.Boxed then
 		return
 	end
-	local first, firstOrder, last, lastOrder
-	for _, child in ipairs(self.Holder:GetChildren()) do
-		if child:IsA("GuiObject") and child.Visible then
-			local order = child.LayoutOrder
-			if firstOrder == nil or order < firstOrder then
-				first, firstOrder = child, order
-			end
-			if lastOrder == nil or order > lastOrder then
-				last, lastOrder = child, order
+
+	local owners = {}
+	for _, element in ipairs(self._cards) do
+		owners[element.Frame] = element
+	end
+
+	local shown = false
+	for _, box in ipairs(self._boxes) do
+		local visible = {}
+		for _, child in ipairs(box.Frame:GetChildren()) do
+			if child:IsA("GuiObject") and child.Visible and child ~= self._empty then
+				insert(visible, child)
 			end
 		end
-	end
-	for _, element in ipairs(self._cards) do
-		local frame = element.Frame
-		element._separator.Visible = frame ~= first
-		local top = frame == first and 12 or 0
-		local bottom = frame == last and 12 or 0
-		if element._edgeTop ~= top or element._edgeBottom ~= bottom then
-			element._edgeTop, element._edgeBottom = top, bottom
-			Element._Edges(element._corner, top, bottom)
-			if element._lockCorner then
-				Element._Edges(element._lockCorner, top, bottom)
+		table.sort(visible, function(a, b)
+			return a.LayoutOrder < b.LayoutOrder
+		end)
+
+		local count = #visible
+		for index, child in ipairs(visible) do
+			local element = owners[child]
+			if element then
+				element._separator.Visible = index > 1
+
+				local top = index == 1 and 12 or 0
+				local bottom = index == count and 12 or 0
+				if element._edgeTop ~= top or element._edgeBottom ~= bottom then
+					element._edgeTop, element._edgeBottom = top, bottom
+					Element._Edges(element._corner, top, bottom)
+					if element._lockCorner then
+						Element._Edges(element._lockCorner, top, bottom)
+					end
+				end
 			end
+		end
+
+		box.Frame.Visible = count > 0
+		if box.Spacer then
+			box.Spacer.Visible = shown and count > 0
+		end
+		shown = shown or count > 0
+	end
+
+	if self._empty then
+		self._empty.Visible = not shown
+		if not shown then
+			self._boxes[1].Frame.Visible = true
 		end
 	end
 end
@@ -6872,8 +7538,11 @@ function Section:SetOpened(state)
 	self.Opened = state
 	self._token += 1
 	local token = self._token
-	local content = self.Content
-	local height = floor(self.Holder.AbsoluteSize.Y / self.Window:GetScale() + 0.5) + 2
+	local content, inner = self.Content, self.Inner
+	if state then
+		inner.Visible = true
+	end
+	local height = floor(inner.AbsoluteSize.Y / self.Window:GetScale() + 0.5) + 2
 	content.AutomaticSize = AUTO.None
 	if state then
 		content.Size = udim2(1, 0, 0, 0)
@@ -6886,7 +7555,12 @@ function Section:SetOpened(state)
 		end)
 	else
 		content.Size = udim2(1, 0, 0, height)
-		Tween(content, { Size = udim2(1, 0, 0, 0) }, 0.3)
+		local _, time = Tween(content, { Size = udim2(1, 0, 0, 0) }, 0.3)
+		delay(time, function()
+			if token == self._token and not self.Opened then
+				inner.Visible = false
+			end
+		end)
 	end
 	if self._chevron then
 		Tween(self._chevron, { Rotation = state and 0 or -90 }, 0.3)
@@ -6960,13 +7634,14 @@ do
 		local button, face = ControlButton(parent, name, size, hit, order)
 		Corner(face, PILL)
 		local function icon(kind)
+			local asset = Hide.Icon(kind)
 			local image = Create("ImageLabel", {
 				Name = kind,
 				AnchorPoint = vector2(0.5, 0.5),
 				Position = fromScale(0.5, 0.5),
-				Size = fromOffset(12, 12),
+				Size = asset and fromOffset(14, 14) or fromOffset(12, 12),
 				BackgroundTransparency = 1,
-				Image = "rbxassetid://" .. UbunLuaU.Enums.Images[kind],
+				Image = asset or "rbxassetid://" .. UbunLuaU.Enums.Images[kind],
 				ZIndex = 3,
 				Parent = face,
 			})
@@ -7124,6 +7799,16 @@ do
 			Parent = fade,
 		})
 		window._fade, window._slot, window._progress = fade, slot, 0
+		window._animation = 0
+		window._clip = Create("Frame", {
+			Name = "Collapse",
+			BackgroundTransparency = 1,
+			AnchorPoint = vector2(0.5, 0.5),
+			Position = fromScale(0.5, 0.5),
+			ClipsDescendants = true,
+			Visible = false,
+			Parent = holder,
+		})
 		local shadow = Create("ImageLabel", {
 			Name = "Shadow",
 			AnchorPoint = vector2(0.5, 0.5),
@@ -7237,14 +7922,14 @@ do
 		LightButton(lights, "Maximize", lightSize, lightHit, 2)
 		LightButton(lights, "Close", lightSize, lightHit, 3)
 
-		local searchButton = HeaderButton(leftZone, "SearchButton", config.SearchIcon or 118685771787843, 0, udim2(0, 6, 0.5, 0))
-		local menuButton = HeaderButton(leftZone, "MenuButton", config.MenuIcon or 90812069520281, 1, udim2(1, -6, 0.5, 0))
+		local searchButton = HeaderButton(leftZone, "SearchButton", config.SearchIcon or Hide.Icon("Search") or 118685771787843, 0, udim2(0, 6, 0.5, 0))
+		local menuButton = HeaderButton(leftZone, "MenuButton", config.MenuIcon or Hide.Icon("Menu") or 90812069520281, 1, udim2(1, -6, 0.5, 0))
 
-		local titleRow = Create("Frame", {
+		local titleRow = Create("CanvasGroup", {
 			Name = "Title",
 			BackgroundTransparency = 1,
 			Position = fromOffset(40, 0),
-			Size = udim2(1, -80, 1, 0),
+			Size = udim2(0, tabWidth - 80, 1, 0),
 			ClipsDescendants = true,
 			ZIndex = 3,
 			Parent = leftZone,
@@ -7364,14 +8049,23 @@ do
 			BackgroundTransparency = 1,
 			Size = udim2(1, 0, 1, -footerHeight),
 			CanvasSize = udim2(),
-			AutomaticCanvasSize = AUTO.Y,
 			ScrollBarThickness = 0,
 			ScrollingDirection = Enum.ScrollingDirection.Y,
 			ZIndex = 3,
 			Parent = sidebar,
 		})
-		Padding(tabList, 6, 8, 8, 8)
-		List(tabList, TAB_GAP)
+		local rows = Create("Frame", {
+			Name = "Rows",
+			BackgroundTransparency = 1,
+			Size = udim2(1, 0, 0, 0),
+			AutomaticSize = AUTO.Y,
+			Parent = tabList,
+		})
+		Padding(rows, 6, 8, 8, 8)
+		List(rows, TAB_GAP)
+		window._rows = rows
+
+		AutoCanvas(window, tabList, rows, "AbsoluteSize", 0)
 
 		local lens = Create("Frame", {
 			Name = "Selection",
@@ -7379,15 +8073,10 @@ do
 			Size = fromOffset(3, 16),
 			ZIndex = 2,
 			Visible = false,
-			Parent = sidebar,
+			Parent = tabList,
 		})
 		Corner(lens, 2)
 		Bind(lens, { BackgroundColor3 = "Accent" })
-		tabList:GetPropertyChangedSignal("CanvasPosition"):Connect(function()
-			if window._lensIndex then
-				Set(lens, { Position = fromOffset(11, window:_LensY(window._lensIndex)) })
-			end
-		end)
 
 		if footerHeight > 0 then
 			local footer = Create("Frame", {
@@ -7417,14 +8106,14 @@ do
 				Name = "DisplayName",
 				AnchorPoint = vector2(0, 1),
 				Position = fromOffset(50, footerHeight / 2 + 1),
-				Size = udim2(1, -58, 0, 16),
+				Size = fromOffset(tabWidth - 59, 16),
 				TextTruncate = Enum.TextTruncate.AtEnd,
 				ZIndex = 4,
 			})
 			local userName = Text(footer, "@" .. LocalPlayer.Name, 11, "Regular", "SubText", {
 				Name = "Username",
 				Position = fromOffset(50, footerHeight / 2 + 1),
-				Size = udim2(1, -58, 0, 14),
+				Size = fromOffset(tabWidth - 59, 14),
 				TextTruncate = Enum.TextTruncate.AtEnd,
 				ZIndex = 4,
 			})
@@ -7435,6 +8124,7 @@ do
 		local content = Create("Frame", {
 			Name = "Content",
 			BackgroundTransparency = 1,
+			ClipsDescendants = true,
 			Position = fromOffset(tabWidth, TOPBAR),
 			Size = udim2(1, -tabWidth, 1, -TOPBAR),
 			ZIndex = 2,
@@ -7569,6 +8259,7 @@ do
 				local startSize = window.Size
 				local origin = holder.AbsolutePosition - gui.AbsolutePosition + holder.AbsoluteSize / 2
 				window._resizing = handle.Kind
+				local nextLayout = 0
 				BeginDrag(input, function(position)
 					local factor = window:GetScale()
 					local delta = vector2(position.X, position.Y) - start
@@ -7584,8 +8275,14 @@ do
 					holder.Size = fromOffset(width, height)
 					window.Size = vector2(width, height)
 					window._home = holder.Position
+					local now = clock()
+					if now >= nextLayout then
+						nextLayout = now + 1 / 30
+						window:_PinPages()
+					end
 				end, function()
 					window._resizing = nil
+					window.Pages.Size = fromScale(1, 1)
 				end)
 			end)
 		end
@@ -7608,6 +8305,7 @@ do
 		end
 		window._controls = { Ubuntu = controls, macOS = lights }
 		window:SetControlStyle(config.ControlStyle)
+		window:SetMinimizeAnimation(config.MinimizeAnimation)
 		searchButton.Activated:Connect(function()
 			window:SetSearchOpen(not window.SearchOpen)
 		end)
@@ -7636,6 +8334,7 @@ do
 			Transparent = self.Transparent, Transparency = self.Transparency,
 			Animations = self.Animations, AnimationSpeed = self.AnimationSpeed,
 			NotificationPosition = self.NotificationPosition or "Top", ControlStyle = window.ControlStyle,
+			MinimizeAnimation = window.MinimizeAnimation,
 			RightToLeft = self.RightToLeft, ToggleKey = window.ToggleKey,
 		}
 		window:Show()
@@ -7698,8 +8397,8 @@ function Window:_CreateToggleButton(config)
 	local popFrame = Create("Frame", {
 		Name = "Pop",
 		BackgroundTransparency = 1,
-		AnchorPoint = vector2(0.5, 0),
-		Position = fromScale(0.5, 0),
+		AnchorPoint = vector2(0.5, 0.5),
+		Position = fromScale(0.5, 0.5),
 		Size = udim2(0, 0, 1, 0),
 		AutomaticSize = AUTO.X,
 		ZIndex = 90,
@@ -7708,11 +8407,14 @@ function Window:_CreateToggleButton(config)
 	local pop = Create("UIScale", { Scale = 0, Parent = popFrame })
 	local button = Create("TextButton", {
 		Name = "Button",
-		Size = udim2(0, 0, 1, 0),
+		AnchorPoint = vector2(0, 0.5),
+		Position = fromScale(0, 0.5),
+		Size = fromOffset(0, height),
 		AutomaticSize = AUTO.X,
 		ZIndex = 90,
 		Parent = popFrame,
 	})
+	MirrorSkip[button] = "self"
 	Corner(button, PILL)
 	Stroke(button, "Border")
 	Bind(button, { BackgroundColor3 = "Headerbar" })
@@ -7765,6 +8467,7 @@ function Window:_CreateToggleButton(config)
 		self:Toggle()
 	end)
 	self.ToggleButton, self._togglePop, self._buttonScale, self._toggleLabel = holder, pop, fit, label
+	self._toggleClip = popFrame
 end
 
 function Window:_WantsToggleButton()
@@ -7787,16 +8490,44 @@ function Window:_UpdateToggleButton()
 	PlaceNotifications()
 	self._toggleToken = (self._toggleToken or 0) + 1
 	local token = self._toggleToken
+	local pop, clip = self._togglePop, self._toggleClip
+	local collapse = self.MinimizeAnimation == "Collapse" and UbunLuaU.Animations
+	local open, closed = udim2(0, 0, 1, 0), udim2()
 	if wanted then
+		local appearing = not holder.Visible
 		holder.Visible = true
+		if collapse then
+			if appearing then
+				clip.Size = closed
+			end
+			pop.Scale = 1
+			clip.ClipsDescendants = true
+			local _, time = Tween(clip, { Size = open }, 0.35)
+			delay(time, function()
+				if token == self._toggleToken then
+					clip.ClipsDescendants = false
+				end
+			end)
+			return
+		end
+		clip.Size, clip.ClipsDescendants = open, false
 		if UbunLuaU.Animations then
+			if appearing then
+				pop.Scale = 0
+			end
 			local seconds = 0.4 / max(UbunLuaU.AnimationSpeed, 0.05)
-			TweenService:Create(self._togglePop, newTweenInfo(seconds, Enum.EasingStyle.Back, OUT), { Scale = 1 }):Play()
+			TweenService:Create(pop, newTweenInfo(seconds, Enum.EasingStyle.Back, OUT), { Scale = 1 }):Play()
 		else
-			self._togglePop.Scale = 1
+			pop.Scale = 1
 		end
 	else
-		local _, time = Tween(self._togglePop, { Scale = 0 }, 0.2)
+		local time
+		if collapse then
+			clip.ClipsDescendants = true
+			time = select(2, Tween(clip, { Size = closed }, 0.35))
+		else
+			time = select(2, Tween(pop, { Scale = 0 }, 0.2))
+		end
 		delay(time, function()
 			if token == self._toggleToken then
 				holder.Visible = false
@@ -7852,14 +8583,29 @@ do
 	local SHRUNK = 0.7
 
 	local function Stop(window)
+		window._animation += 1
+		window._animating = false
 		if window._fadeJob then
 			Pulse.Remove(window._fadeJob)
 			window._fadeJob = nil
 		end
 	end
 
+	local function Unclip(window)
+		local rest = window._rest
+		if not rest then
+			return
+		end
+		window._rest = nil
+		local body = window.Body
+		body.Parent = window.Holder
+		body.AnchorPoint, body.Position, body.Size = rest.AnchorPoint, rest.Position, fromScale(1, 1)
+		window._clip.Visible = false
+	end
+
 	local function Settle(window)
 		Stop(window)
+		Unclip(window)
 		if window.Body.Parent ~= window.Holder then
 			window.Body.Parent = window.Holder
 		end
@@ -7882,6 +8628,8 @@ do
 			Settle(window)
 			return
 		end
+		Unclip(window)
+		window._animating = true
 		window._fade.Visible = true
 		window.Body.Parent = window._slot
 		window.Holder.Visible = true
@@ -7899,6 +8647,43 @@ do
 		Pulse.Add(job)
 	end
 
+	local function Collapse(window)
+		Stop(window)
+		if not UbunLuaU.Animations then
+			Settle(window)
+			return
+		end
+		local holder, body, clip = window.Holder, window.Body, window._clip
+		local size = holder.Size
+		local open, closed = udim2(1, 48, 0, size.Y.Offset + 48), udim2(1, 48, 0, 0)
+		if not window._rest then
+			window._rest = { AnchorPoint = body.AnchorPoint, Position = body.Position }
+			clip.Size = window.Visible and closed or open
+			body.AnchorPoint, body.Position = vector2(0.5, 0.5), fromScale(0.5, 0.5)
+			body.Size = fromOffset(size.X.Offset, size.Y.Offset)
+			body.Parent = clip
+		end
+		window._animating = true
+		window._fade.Visible = false
+		window.UIScale.Scale = window.BaseScale
+		clip.Visible, holder.Visible = true, true
+		local token = window._animation
+		local _, time = Tween(clip, { Size = window.Visible and open or closed }, 0.35)
+		delay(time, function()
+			if token == window._animation then
+				Settle(window)
+			end
+		end)
+	end
+
+	local function Animate(window)
+		if window.MinimizeAnimation == "Collapse" then
+			Collapse(window)
+		else
+			Fade(window)
+		end
+	end
+
 	function Window:_CancelFade()
 		Stop(self)
 	end
@@ -7911,8 +8696,8 @@ do
 		self.Visible = true
 		self.Holder.Position = self._home
 		if wasHidden then
-			Fade(self)
-		elseif not self._fadeJob then
+			Animate(self)
+		elseif not self._animating then
 			Settle(self)
 		end
 		self:_UpdateToggleButton()
@@ -7925,7 +8710,7 @@ do
 		end
 		self.Visible = false
 		HideTooltip()
-		Fade(self)
+		Animate(self)
 		self:_UpdateToggleButton()
 		return self
 	end
@@ -7948,6 +8733,18 @@ function Window:Minimize(state: boolean?)
 	return self:Show()
 end
 
+function Window:SetMinimizeAnimation(style)
+	local collapse = type(style) == "string" and lower(style) == "collapse"
+	self.MinimizeAnimation = collapse and "Collapse" or "Fade"
+	SettingsChanged()
+	return self
+end
+
+function Window:_PinPages()
+	local size = self.Size
+	self.Pages.Size = fromOffset(size.X - (self.SidebarCollapsed and 52 or self.TabWidth), size.Y - TOPBAR)
+end
+
 function Window:Maximize(state: boolean?, instant: boolean?)
 	if state == nil then
 		state = not self.Maximized
@@ -7964,6 +8761,7 @@ function Window:Maximize(state: boolean?, instant: boolean?)
 	else
 		self.Size, self._home = self._restore.Size, self._restore.Position
 	end
+	self.Pages.Size = fromScale(1, 1)
 	Tween(self.Holder, { Size = fromOffset(self.Size.X, self.Size.Y), Position = self._home }, instant and 0 or 0.35)
 	for _, handle in ipairs(self._handles) do
 		handle.Object.Visible = self.Resizable and not state
@@ -7989,6 +8787,7 @@ function Window:ResetSettings()
 	UbunLuaU.AnimationSpeed = defaults.AnimationSpeed
 	UbunLuaU:SetNotificationPosition(defaults.NotificationPosition)
 	self:SetControlStyle(defaults.ControlStyle)
+	self:SetMinimizeAnimation(defaults.MinimizeAnimation)
 	UbunLuaU:SetRightToLeft(defaults.RightToLeft)
 	self:SetToggleKey(defaults.ToggleKey)
 	SettingsChanged()
@@ -8099,6 +8898,7 @@ function Window:SetSize(size)
 		self:Maximize(false)
 	end
 	self.Size = ToVector2(size, self.Size)
+	self.Pages.Size = fromScale(1, 1)
 	Tween(self.Holder, { Size = fromOffset(self.Size.X, self.Size.Y) }, 0.35)
 	return self
 end
@@ -8128,9 +8928,6 @@ function Window:SetSearchOpen(open)
 	local footer = self.PlayerCard and 56 or 0
 	Tween(self._searchFrame, { Position = fromOffset(8, self.SearchOpen and 8 or -38) }, 0.3)
 	Tween(self.TabList, { Position = fromOffset(0, self._listTop), Size = udim2(1, 0, 1, -(self._listTop + footer)) }, 0.3)
-	if self._lensIndex then
-		Tween(self._lens, { Position = fromOffset(11, self:_LensY(self._lensIndex)) }, 0.3)
-	end
 	if self.SearchOpen then
 		self.SearchBox:CaptureFocus()
 	else
@@ -8145,6 +8942,7 @@ function Window:SetSidebarCollapsed(collapsed)
 		self:SetSearchOpen(false)
 	end
 	local width, zones, time = self.SidebarCollapsed and 52 or self.TabWidth, self._zones, 0.35
+	self.Pages.Size = fromScale(1, 1)
 	Tween(zones.Left, { Size = udim2(0, width, 1, 0) }, time)
 	Tween(zones.Right, { Position = fromOffset(width, 0), Size = udim2(1, -width, 1, 0) }, time)
 	Tween(zones.Sidebar, { Size = udim2(0, width - 1, 1, -TOPBAR) }, time)
@@ -8152,19 +8950,25 @@ function Window:SetSidebarCollapsed(collapsed)
 	Tween(zones.Rule, { Position = fromOffset(width - 1, 0) }, time)
 	Tween(self._surfaces.Sidebar.Frame, { Size = udim2(0, width, 1, -TOPBAR) }, time)
 	Tween(self._surfaces.Content.Frame, { Position = fromOffset(width, TOPBAR), Size = udim2(1, -width, 1, -TOPBAR) }, time)
-	self._titleRow.Visible = not self.SidebarCollapsed
+	local fade = self.SidebarCollapsed and 1 or 0
+	Tween(self._titleRow, { GroupTransparency = fade }, 0.2)
 	self._searchButton.Visible = not self.SidebarCollapsed and self._searchFrame ~= nil
 	Tween(self._menuButton, {
 		AnchorPoint = vector2(self.SidebarCollapsed and 0.5 or 1, 0.5),
 		Position = self.SidebarCollapsed and fromScale(0.5, 0.5) or udim2(1, -6, 0.5, 0),
 	}, time)
 	for _, label in ipairs(self._playerLabels or {}) do
-		label.Visible = not self.SidebarCollapsed
+		Tween(label, { TextTransparency = fade }, 0.2)
+	end
+	for _, item in self._items or {} do
+		if item.Tabs then
+			item:_Compact(self.SidebarCollapsed, 0.35)
+		end
 	end
 	for _, tab in ipairs(self.Tabs) do
-		tab._label.Visible = not self.SidebarCollapsed
+		Tween(tab._label, { TextTransparency = fade }, 0.2)
 		if tab._initial then
-			tab._initial.Visible = self.SidebarCollapsed
+			Tween(tab._initial, { TextTransparency = 1 - fade }, 0.2)
 		end
 		if tab._icon then
 			Tween(tab._icon, { Position = self.SidebarCollapsed and udim2(0.5, -8, 0.5, 0) or udim2(0, 14, 0.5, 0) }, time)
@@ -8179,8 +8983,16 @@ function Window:AddTab(config, icon)
 	end
 	config = config or {}
 	local index = #self.Tabs + 1
+	local section = config.Section
+	if section and section.Window ~= self then
+		section = nil
+	end
+	self._items = self._items or {}
+	local slot = section and #section.Tabs + 1 or #self._items + 1
 	local tab = setmetatable({
 		Window = self,
+		Section = section,
+		_slot = slot,
 		Title = config.Title or ("Tab " .. index),
 		Index = index,
 		Selected = false,
@@ -8194,8 +9006,8 @@ function Window:AddTab(config, icon)
 		Name = "Tab",
 		Size = udim2(1, 0, 0, TAB_HEIGHT),
 		BackgroundTransparency = 1,
-		LayoutOrder = index,
-		Parent = self.TabList,
+		LayoutOrder = slot,
+		Parent = section and section._body or self._rows,
 	})
 	Corner(button, 6)
 	Bind(button, { BackgroundColor3 = "TabHover" })
@@ -8220,14 +9032,14 @@ function Window:AddTab(config, icon)
 		tab._initial = Text(button, FirstLetter(tab.Title), 14, "Bold", color, {
 			Size = fromScale(1, 1),
 			TextXAlignment = XALIGN.Center,
-			Visible = self.SidebarCollapsed,
+			TextTransparency = self.SidebarCollapsed and 0 or 1,
 		})
 	end
 	tab._label = Text(button, tab.Title, 14, "Regular", color, {
 		Position = fromOffset(textX, 0),
-		Size = udim2(1, -(textX + 8), 1, 0),
+		Size = udim2(0, self.TabWidth - textX - (section and 37 or 25), 1, 0),
 		TextTruncate = Enum.TextTruncate.AtEnd,
-		Visible = not self.SidebarCollapsed,
+		TextTransparency = self.SidebarCollapsed and 1 or 0,
 	})
 
 	local page = Create("ScrollingFrame", {
@@ -8235,7 +9047,8 @@ function Window:AddTab(config, icon)
 		BackgroundTransparency = 1,
 		Size = fromScale(1, 1),
 		CanvasSize = udim2(),
-		AutomaticCanvasSize = AUTO.Y,
+
+		VerticalScrollBarInset = Enum.ScrollBarInset.Always,
 		ScrollBarThickness = 3,
 		ScrollBarImageTransparency = 0.4,
 		ScrollingDirection = Enum.ScrollingDirection.Y,
@@ -8244,13 +9057,15 @@ function Window:AddTab(config, icon)
 	})
 	Bind(page, { ScrollBarImageColor3 = "SubText" })
 	Padding(page, 16, 16, 16, 16)
-	List(page, 8)
+	AutoCanvas(self, page, List(page, 8), "AbsoluteContentSize", 32)
 	tab.Button, tab.Page, tab.Holder = button, page, page
 	local label = Container._Chickens(page)
 	local function Centre()
 		label.Size = udim2(1, 0, 0, max(floor(page.AbsoluteSize.Y / self:GetScale()) - 32, 44))
 	end
-	page:GetPropertyChangedSignal("AbsoluteSize"):Connect(Centre)
+	page:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+		Schedule(Centre, Centre)
+	end)
 	defer(Centre)
 
 	Hover(button, function()
@@ -8267,15 +9082,216 @@ function Window:AddTab(config, icon)
 	Adopt(button)
 	Adopt(page)
 	insert(self.Tabs, tab)
+	if section then
+		insert(section.Tabs, tab)
+		section:_Resize(0)
+	else
+		insert(self._items, tab)
+	end
 	tab:_Render(true)
 	if not self.SelectedTab then
 		self:SelectTab(tab)
+	else
+		Hide.Stash(page)
 	end
 	return tab
 end
 
-function Window:_LensY(index)
-	return self._listTop + 6 + (TAB_HEIGHT - 16) / 2 + (index - 1) * (TAB_HEIGHT + TAB_GAP) - self.TabList.CanvasPosition.Y
+do
+	local HEADER, INDENT, FOOT, INSET = 26, 2, 6, 5
+	local TabSection = Class()
+
+	local function Height(section)
+		return HEADER + (section.Opened and #section.Tabs * (TAB_HEIGHT + TAB_GAP) + FOOT or 0)
+	end
+
+	function Window:_LensY(index)
+		local target = self.Tabs[index]
+		local section = target.Section
+		local y = 0
+		for _, item in self._items do
+			if item == target then
+				y += (TAB_HEIGHT - 16) / 2
+				break
+			elseif item == section then
+				y += section.Opened and HEADER + TAB_GAP + (target._slot - 1) * (TAB_HEIGHT + TAB_GAP) + (TAB_HEIGHT - 16) / 2
+					or (HEADER - 16) / 2
+				break
+			end
+			y += (item.Tabs and Height(item) or TAB_HEIGHT) + TAB_GAP
+		end
+		return 6 + y
+	end
+
+	function Window:_MarkSections(time)
+		local selected = self.SelectedTab
+		local hidden = false
+		for _, item in self._items or {} do
+			if item.Tabs then
+				item._active = not item.Opened and selected ~= nil and selected.Section == item
+				hidden = hidden or (item._active and not self.SidebarCollapsed)
+				Refresh(item._label, time)
+			end
+		end
+		Tween(self._lens, { BackgroundTransparency = hidden and 1 or 0 }, time)
+	end
+
+	function TabSection:_Resize(time)
+		local height = Height(self)
+		Tween(self.Frame, { Size = udim2(1, 0, 0, height) }, time)
+		Tween(self._guide, { Size = fromOffset(1, max(height - HEADER - TAB_GAP * 2 - FOOT - INSET * 2, 0)) }, time)
+		self._body.Size = udim2(1, -self._indent, 0, max(#self.Tabs * (TAB_HEIGHT + TAB_GAP) - TAB_GAP, 0))
+		local window = self.Window
+		local index = window._lensIndex
+		if index then
+			window._lensToken = (window._lensToken or 0) + 1
+			Tween(window._lens, { Position = fromOffset(11, window:_LensY(index)), Size = fromOffset(3, 16) }, time)
+		end
+		window:_MarkSections(time)
+	end
+
+	function TabSection:_Compact(collapsed, time)
+		local indent = collapsed and 0 or INDENT
+		Tween(self._label, { TextTransparency = collapsed and 1 or 0 }, time)
+		Tween(self._body, { Position = fromOffset(indent, HEADER + TAB_GAP) }, time)
+		self._indent = indent
+		self:_Resize(time)
+		if self._chevron then
+			Tween(self._chevron, { Position = collapsed and fromScale(0.5, 0.5) or udim2(1, -14, 0.5, 0) }, time)
+		end
+	end
+
+	function TabSection:SetOpened(opened)
+		opened = opened and true or false
+		if not self.Collapsible or opened == self.Opened then
+			return self
+		end
+		self.Opened = opened
+		Tween(self._chevron, { Rotation = opened and 0 or -90 }, 0.25)
+		self:_Resize(0.25)
+		return self
+	end
+
+	function TabSection:Open()
+		return self:SetOpened(true)
+	end
+
+	function TabSection:Close()
+		return self:SetOpened(false)
+	end
+
+	function TabSection:Toggle()
+		return self:SetOpened(not self.Opened)
+	end
+
+	function TabSection:SetTitle(text)
+		self.Title = text
+		self._label.Text = text
+		return self
+	end
+
+	function TabSection:AddTab(config, icon)
+		if type(config) == "string" then
+			config = { Title = config, Icon = icon }
+		end
+		config = clone(config or {})
+		config.Section = self
+		return self.Window:AddTab(config)
+	end
+
+	function TabSection:AddSettingsTab(config)
+		config = clone(config or {})
+		config.Section = self
+		return self.Window:AddSettingsTab(config)
+	end
+
+	function TabSection:SelectTab(tab)
+		if type(tab) == "number" then
+			tab = self.Tabs[tab]
+		end
+		if tab and tab.Section == self then
+			self.Window:SelectTab(tab)
+		end
+		return self
+	end
+
+	function Window:CreateTabSection(name, opts)
+		opts = opts or {}
+		self._items = self._items or {}
+		local collapsible = opts.Collapsible ~= false
+		local section = setmetatable({
+			Window = self,
+			Title = name or "Section",
+			Collapsible = collapsible,
+			Opened = not collapsible or opts.Opened ~= false,
+			Tabs = {},
+		}, TabSection)
+
+		local frame = Create("Frame", {
+			Name = "TabSection",
+			BackgroundTransparency = 1,
+			ClipsDescendants = true,
+			Size = udim2(1, 0, 0, HEADER),
+			LayoutOrder = #self._items + 1,
+			Parent = self._rows,
+		})
+		local header = Create("TextButton", {
+			Name = "Header",
+			BackgroundTransparency = 1,
+			Size = udim2(1, 0, 0, HEADER),
+			Parent = frame,
+		})
+		section._label = Text(header, section.Title, 11, "Bold", function()
+			return section._active and Theme.Accent or Theme.SubText
+		end, {
+			Position = fromOffset(14, 0),
+			Size = udim2(0, self.TabWidth - 49, 1, 0),
+			TextTruncate = Enum.TextTruncate.AtEnd,
+			TextTransparency = self.SidebarCollapsed and 1 or 0,
+		})
+		if collapsible then
+			section._chevron = Icon("ChevronDown", header, 12, "SubText", {
+				AnchorPoint = vector2(0.5, 0.5),
+				Position = self.SidebarCollapsed and fromScale(0.5, 0.5) or udim2(1, -14, 0.5, 0),
+				Rotation = section.Opened and 0 or -90,
+			})
+			header.Activated:Connect(function()
+				section:Toggle()
+			end)
+		end
+		local body = Create("Frame", {
+			Name = "Body",
+			BackgroundTransparency = 1,
+			Position = fromOffset(self.SidebarCollapsed and 0 or INDENT, HEADER + TAB_GAP),
+			Size = udim2(1, 0, 0, 0),
+			Parent = frame,
+		})
+		List(body, TAB_GAP)
+		section._indent = self.SidebarCollapsed and 0 or INDENT
+		local guide = Create("Frame", {
+			Name = "Guide",
+			Position = fromOffset(4, HEADER + TAB_GAP + INSET),
+			Size = fromOffset(1, 0),
+			BackgroundTransparency = 0.5,
+			Parent = frame,
+		})
+		Bind(guide, { BackgroundColor3 = "Accent" })
+		section._guide = guide
+		Create("UIGradient", {
+			Rotation = 90,
+			Transparency = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 1),
+				NumberSequenceKeypoint.new(0.08, 0),
+				NumberSequenceKeypoint.new(0.92, 0),
+				NumberSequenceKeypoint.new(1, 1),
+			}),
+			Parent = guide,
+		})
+		section.Frame, section._body = frame, body
+		Adopt(frame)
+		insert(self._items, section)
+		return section
+	end
 end
 
 function Window:_MoveLens(index: number, instant: boolean?)
@@ -8314,7 +9330,7 @@ function Window:SelectTab(tab)
 	end
 	local previous = self.SelectedTab
 	self.SelectedTab = tab
-	local direction = (previous and previous.Index > tab.Index) and -1 or 1
+	local direction = (previous and self:_LensY(previous.Index) > self:_LensY(tab.Index)) and -1 or 1
 	if previous then
 		previous.Selected = false
 		previous.Page.Visible = false
@@ -8324,6 +9340,7 @@ function Window:SelectTab(tab)
 	tab:_Render()
 	self._lens.Visible = true
 	self:_MoveLens(tab.Index, previous == nil)
+	self:_MarkSections(0.2)
 	self:_ShowPage(tab.Page, direction, previous and previous.Page)
 
 	self:_ShowTitle(tab.Title, direction, previous ~= nil)
@@ -8344,8 +9361,12 @@ function Window:_ShowPage(page: GuiObject, direction: number, previous: GuiObjec
 	local function release(group: CanvasGroup)
 		local child = held(group)
 		if child then
-			child.Visible = child == self.SelectedTab.Page
-			child.Parent = pages
+			if child == self.SelectedTab.Page then
+				child.Visible = true
+				Hide.Attach(child, pages)
+			else
+				Hide.Stash(child)
+			end
 		end
 		group.Visible = false
 	end
@@ -8353,8 +9374,13 @@ function Window:_ShowPage(page: GuiObject, direction: number, previous: GuiObjec
 	if not UbunLuaU.Animations or not previous then
 		release(first)
 		release(second)
+		for _, tab in ipairs(self.Tabs) do
+			if tab.Page ~= page and tab.Page.Parent == pages then
+				Hide.Stash(tab.Page)
+			end
+		end
+		Hide.Attach(page, pages)
 		page.Visible = true
-		page.Parent = pages
 		return
 	end
 
@@ -8366,12 +9392,12 @@ function Window:_ShowPage(page: GuiObject, direction: number, previous: GuiObjec
 	if held(incoming) ~= page then
 		release(incoming)
 		Set(incoming, { Position = fromOffset(40 * direction, 0), GroupTransparency = 1 })
-		page.Parent = incoming
+		Hide.Attach(page, incoming)
 	end
 	if held(outgoing) ~= previous then
 		release(outgoing)
 		Set(outgoing, { Position = fromOffset(0, 0), GroupTransparency = 0 })
-		previous.Parent = outgoing
+		Hide.Attach(previous, outgoing)
 	end
 	page.Visible, previous.Visible = true, true
 	incoming.ZIndex, outgoing.ZIndex = 3, 2
@@ -8600,6 +9626,9 @@ function Window:Destroy()
 	if self.ToggleButton then
 		self.ToggleButton:Destroy()
 	end
+	for _, tab in ipairs(self.Tabs) do
+		tab.Page:Destroy()
+	end
 	self.Holder:Destroy()
 end
 
@@ -8609,12 +9638,18 @@ function UbunLuaU:SetRightToLeft(state: boolean)
 		self.RightToLeft = state
 		for _, window in ipairs(self.Windows) do
 			MirrorTree(window.Body, state)
+			for _, tab in ipairs(window.Tabs) do
+				if Hide.Bin and tab.Page.Parent == Hide.Bin then
+					MirrorTree(tab.Page, state)
+				end
+			end
 			if window.ToggleButton then
 				MirrorTree(window.ToggleButton, state)
 			end
 		end
 		if Notices.Holder then
 			MirrorTree(Notices.Holder, state)
+			PlaceNotifications()
 			PlaceNotifications()
 		end
 	end
@@ -8741,7 +9776,7 @@ function UbunLuaU:ResetColors()
 end
 
 function UbunLuaU:SetNotificationPosition(position)
-	self.NotificationPosition = position
+	self.NotificationPosition = Notices.Spot(position)
 	PlaceNotifications()
 	SettingsChanged()
 end
@@ -8781,6 +9816,10 @@ function UbunLuaU:Destroy()
 	if Gui then
 		Gui:Destroy()
 		Gui = nil
+	end
+	if Hide.Bin then
+		Hide.Bin:Destroy()
+		Hide.Bin = nil
 	end
 	if Hide.Root then
 		Hide.Root:Destroy()
@@ -8880,21 +9919,48 @@ do
 	end
 
 	local function CleanName(name)
-		return (tostring(name or ""):gsub("[^%w%-%_ ]", ""):gsub("^%s+", ""):gsub("%s+$", ""))
+		return (tostring(name or ""):gsub("[^%w%-_ ]", ""):gsub("^%s+", ""):gsub("%s+$", ""))
 	end
 
 	local Unsupported = "Your executor can't save files."
 
-	local function ReadIndex()
+	local function ReadIndex(kind)
 		local names = {}
-		for name in string.gmatch(File.Read(UbunLuaU.Folder .. "/configs/index.txt") or "", "[^\n]+") do
+		for name in string.gmatch(File.Read(UbunLuaU.Folder .. "/" .. (kind or "configs") .. "/index.txt") or "", "[^\n]+") do
 			insert(names, name)
 		end
 		return names
 	end
 
-	local function WriteIndex(names)
-		File.Write(UbunLuaU.Folder .. "/configs/index.txt", table.concat(names, "\n"))
+	local function WriteIndex(names, kind)
+		File.Write(UbunLuaU.Folder .. "/" .. (kind or "configs") .. "/index.txt", table.concat(names, "\n"))
+	end
+
+	local function ListSaved(kind)
+		if not File.Supported() then
+			return {}
+		end
+		local names, seen = {}, {}
+		local folder = UbunLuaU.Folder .. "/" .. kind
+		local files = File.List(folder)
+		if files then
+			for _, file in ipairs(files) do
+				local name = tostring(file):match("([^/\\]+)%.json$")
+				if name and not seen[name] then
+					seen[name] = true
+					insert(names, name)
+				end
+			end
+		else
+			for _, name in ipairs(ReadIndex(kind)) do
+				if not seen[name] and File.Read(folder .. "/" .. name .. ".json") then
+					seen[name] = true
+					insert(names, name)
+				end
+			end
+		end
+		table.sort(names)
+		return names
 	end
 
 	UbunLuaU.Executor = "Unknown"
@@ -9069,29 +10135,123 @@ do
 	end
 
 	function UbunLuaU:ListConfigs()
+		return ListSaved("configs")
+	end
+
+	function UbunLuaU:_ThemePath(name)
+		return self.Folder .. "/themes/" .. name .. ".json"
+	end
+
+	function UbunLuaU:ListThemes()
+		return ListSaved("themes")
+	end
+
+	function UbunLuaU:SaveTheme(name: string): (boolean, string?)
+		name = CleanName(name)
+		if name == "" then
+			return false, "Enter a theme name first."
+		end
 		if not File.Supported() then
-			return {}
+			return false, Unsupported
 		end
-		local names, seen = {}, {}
-		local files = File.List(self.Folder .. "/configs")
-		if files then
-			for _, file in ipairs(files) do
-				local name = tostring(file):match("([^/\\]+)%.json$")
-				if name and not seen[name] then
-					seen[name] = true
-					insert(names, name)
-				end
-			end
-		else
-			for _, name in ipairs(ReadIndex()) do
-				if not seen[name] and File.Read(self:_ConfigPath(name)) then
-					seen[name] = true
-					insert(names, name)
-				end
+		local colors = {}
+		for key, color in self.Overrides do
+			if typeof(color) == "Color3" then
+				colors[key] = color:ToHex()
 			end
 		end
-		table.sort(names)
-		return names
+		local window = self.Windows[1]
+		local encodedOk, encoded = pcall(HttpService.JSONEncode, HttpService, {
+			TextScale = TextScale,
+			Scale = window and window.UserScale or nil,
+			Base = self.ThemeName,
+			Accent = self.Accent and self.Accent:ToHex() or nil,
+			Colors = colors,
+			Font = self.FontName,
+			Weight = self.FontWeight,
+			Roundness = Roundness,
+			Transparent = self.Transparent,
+			Transparency = self.Transparency,
+		})
+		if not encodedOk then
+			return false, "Couldn't encode the theme."
+		end
+		local ok, err = File.Write(self:_ThemePath(name), encoded)
+		if not ok then
+			return false, tostring(err or "Couldn't write the file.")
+		end
+		local names = ReadIndex("themes")
+		if not find(names, name) then
+			insert(names, name)
+			WriteIndex(names, "themes")
+		end
+		return true
+	end
+
+	function UbunLuaU:LoadTheme(name: string): (boolean, string?)
+		name = CleanName(name)
+		local raw = name ~= "" and File.Supported() and File.Read(self:_ThemePath(name))
+		if not raw then
+			return false, "Theme \"" .. name .. "\" was not found."
+		end
+		local ok, data = pcall(HttpService.JSONDecode, HttpService, raw)
+		if not ok or type(data) ~= "table" then
+			return false, "Theme \"" .. name .. "\" is corrupted."
+		end
+		local function color(hex)
+			local parsed, result = pcall(Color3.fromHex, hex)
+			return parsed and result or nil
+		end
+		if self.Themes[data.Base] then
+			self.ThemeName = data.Base
+		end
+		self.Accent = data.Accent and color(data.Accent) or nil
+		clear(self.Overrides)
+		if type(data.Colors) == "table" then
+			for key, hex in data.Colors do
+				self.Overrides[key] = color(hex)
+			end
+		end
+		BuildTheme(self.ThemeName)
+		ApplyTheme(true)
+		if data.Font and not self:SetFont(data.Font, data.Weight) then
+			self:SetFontWeight(data.Weight)
+		end
+		if tonumber(data.Roundness) then
+			self:SetRoundness(data.Roundness)
+		end
+		if tonumber(data.Transparency) then
+			self.Transparency = clamp(tonumber(data.Transparency), 0, 0.9)
+		end
+		if data.Transparent ~= nil then
+			self:SetTransparent(data.Transparent)
+		end
+		if tonumber(data.TextScale) then
+			self:SetTextScale(tonumber(data.TextScale))
+		end
+		if tonumber(data.Scale) then
+			for _, window in ipairs(self.Windows) do
+				window:SetScale(tonumber(data.Scale))
+			end
+		end
+		return true
+	end
+
+	function UbunLuaU:DeleteTheme(name: string): (boolean, string?)
+		name = CleanName(name)
+		if name == "" or not File.Read(self:_ThemePath(name)) then
+			return false, "Theme \"" .. name .. "\" was not found."
+		end
+		if not File.Delete(self:_ThemePath(name)) then
+			return false, "Couldn't delete the file."
+		end
+		local names = ReadIndex("themes")
+		local index = find(names, name)
+		if index then
+			remove(names, index)
+			WriteIndex(names, "themes")
+		end
+		return true
 	end
 
 	function UbunLuaU:SetAutoload(name)
@@ -9106,7 +10266,7 @@ do
 		else
 			ok, err = File.Write(path, name)
 		end
-		return ok, ok and nil or tostring(err or "Couldn't write the file.")
+		return ok, if ok then nil else tostring(err or "Couldn't write the file.")
 	end
 
 	function UbunLuaU:GetAutoload()
@@ -9114,21 +10274,57 @@ do
 		return name ~= "" and name or nil
 	end
 
+	function UbunLuaU:SetThemeAutoload(name)
+		if not File.Supported() then
+			return false, Unsupported
+		end
+		local path = self.Folder .. "/theme-autoload.txt"
+		name = CleanName(name)
+		local ok, err
+		if name == "" then
+			ok = File.Delete(path)
+		else
+			ok, err = File.Write(path, name)
+		end
+		return ok, if ok then nil else tostring(err or "Couldn't write the file.")
+	end
+
+	function UbunLuaU:GetThemeAutoload()
+		local name = CleanName(File.Read(self.Folder .. "/theme-autoload.txt") or "")
+		return name ~= "" and name or nil
+	end
+
+	function UbunLuaU:LoadThemeAutoload()
+		local name = self:GetThemeAutoload()
+		if not name then
+			return false, "No autoload theme set."
+		end
+		return self:LoadTheme(name)
+	end
+
 	function UbunLuaU:LoadAutoload()
 		local name = self:GetAutoload()
-		if not name then
-			return false, "No autoload config set."
+		local ok, err = false, "No autoload config set."
+		if name then
+			ok, err = self:LoadConfig(name)
 		end
-		return self:LoadConfig(name)
+		self:LoadThemeAutoload()
+		return ok, err
 	end
 
 	function UbunLuaU:LoadAutoloadAsync(callback: ConfigCallback?): thread?
 		local name = self:GetAutoload()
 		if not name then
+			self:LoadThemeAutoload()
 			SafeCall(nil, callback, false, "No autoload config set.")
 			return nil
 		end
-		return self:LoadConfigAsync(name, callback)
+		return self:LoadConfigAsync(name, function(ok, err)
+			if err ~= "Loading was cancelled." then
+				self:LoadThemeAutoload()
+			end
+			SafeCall(nil, callback, ok, err)
+		end)
 	end
 
 	local AccentPresets = {
@@ -9158,7 +10354,7 @@ do
 	function Window:AddSettingsTab(config)
 		config = config or {}
 		local window = self
-		local tab = self:AddTab({ Title = config.Title or "Settings", Icon = config.Icon })
+		local tab = self:AddTab({ Title = config.Title or "Settings", Icon = config.Icon, Section = config.Section })
 
 		local themes = tab:AddSection("Theme")
 		local themePicker = themes:AddDropdown("UbunLuaUTheme", {
@@ -9248,6 +10444,14 @@ do
 			Default = window.ControlStyle,
 			Callback = function(style)
 				window:SetControlStyle(style)
+			end,
+		})
+		local minimize = look:AddSegmented("UbunLuaUMinimizeAnimation", {
+			Title = "Minimize Animation",
+			Values = { "Fade", "Collapse" },
+			Default = window.MinimizeAnimation,
+			Callback = function(style)
+				window:SetMinimizeAnimation(style)
 			end,
 		})
 		local transparent = look:AddToggle("UbunLuaUTransparent", {
@@ -9408,10 +10612,9 @@ do
 				UbunLuaU.AnimationSpeed = value / 100
 			end,
 		})
-		local notifications = behaviour:AddSegmented("UbunLuaUNotifications", {
-			Title = "Notifications",
-			Values = { "Top", "Bottom" },
-			Default = NotifyTop() and "Top" or "Bottom",
+		local notifications = behaviour:AddNotificationPosition("UbunLuaUNotifications", {
+			Title = "Notification position",
+			Default = Notices.Spot(),
 			Callback = function(value)
 				UbunLuaU:SetNotificationPosition(value)
 			end,
@@ -9428,9 +10631,9 @@ do
 		local configs = tab:AddSection("Configs", { Description = "A config saves every setting and option in this window." })
 		local nameInput = configs:AddInput("UbunLuaUConfigName", { Title = "Name", Placeholder = "my config", Save = false })
 		local list, actions
-		local function notify(ok, success, err)
+		local function notify(ok, success, err, title)
 			UbunLuaU:Notify({
-				Title = "Configs",
+				Title = title or "Configs",
 				Content = ok and success or err,
 				Type = ok and "Success" or "Error",
 				Duration = 3,
@@ -9439,7 +10642,7 @@ do
 		local function showAutoload()
 			local auto = UbunLuaU:GetAutoload()
 			list:SetDesc(auto and ("\"" .. auto .. "\" loads automatically when the script runs.") or "Nothing loads automatically.")
-			actions.Buttons[3]:SetTitle(auto and list.Value == auto and "Stop autoload" or "Autoload")
+			actions.Buttons[4]:SetTitle(auto and list.Value == auto and "Stop autoload" or "Autoload")
 		end
 		local function refresh(pick)
 			list:SetValues(UbunLuaU:ListConfigs())
@@ -9485,6 +10688,20 @@ do
 		})
 		actions = configs:AddButtonGroup({
 			Buttons = {
+				{ Title = "Overwrite", Callback = selected(function(name)
+					window:Dialog({
+						Title = "Overwrite \"" .. name .. "\"?",
+						Content = "Warning: the saved config will be replaced with your current settings. This can't be undone.",
+						Buttons = {
+							{ Title = "Cancel", Style = "Default" },
+							{ Title = "Overwrite", Style = "Danger", Callback = function()
+								local ok, err = UbunLuaU:SaveConfig(name)
+								notify(ok, "Overwrote \"" .. name .. "\".", err)
+								refresh(ok and name or nil)
+							end },
+						},
+					})
+				end) },
 				{ Title = "Load", Callback = selected(function(name)
 					local ok, err = UbunLuaU:LoadConfig(name)
 					notify(ok, "Loaded \"" .. name .. "\".", err)
@@ -9520,19 +10737,110 @@ do
 		})
 		showAutoload()
 
-		local about = tab:AddSection("About")
-		local support = UbunLuaU:GetSupport()
-		local function yes(value)
-			return value and "Yes" or "No"
+		local saved = tab:AddSection("Saved themes", { Description = "Saves the theme, colours, font, roundness, see-through, text size and interface size." })
+		local themeName = saved:AddInput("UbunLuaUThemeName", { Title = "Name", Placeholder = "my theme", Save = false })
+		local themeList, themeActions
+		local function showThemeAutoload()
+			local auto = UbunLuaU:GetThemeAutoload()
+			themeList:SetDesc(auto and ("\"" .. auto .. "\" loads automatically when the script runs.") or "Nothing loads automatically.")
+			themeActions.Buttons[4]:SetTitle(auto and themeList.Value == auto and "Stop autoload" or "Autoload")
 		end
-		about:AddParagraph({
-			Title = "Ubun-LuaU " .. UbunLuaU.Version,
-			Content = "Executor: " .. UbunLuaU.Executor
-				.. "\nSaving configs: " .. yes(support.Files)
-				.. "\nCopy to clipboard: " .. yes(support.Clipboard)
-				.. "\nInterface parent: " .. tostring(UbunLuaU.GuiParentName)
-				.. "\nImages from files: " .. yes(support.CustomAssets),
+		local function refreshThemes(pick)
+			themeList:SetValues(UbunLuaU:ListThemes())
+			if pick then
+				themeList:SetValue(pick, true)
+			end
+			showThemeAutoload()
+		end
+		local function selectedTheme(action)
+			return function()
+				if not themeList.Value then
+					return notify(false, nil, "Pick a theme from the list first.", "Themes")
+				end
+				action(themeList.Value)
+			end
+		end
+		saved:AddButton({
+			Title = "Save theme",
+			Description = "Saves under the name above. A theme with the same name is replaced.",
+			Callback = function()
+				local name = CleanName(themeName.Value)
+				if name == "" then
+					return notify(false, nil, "Type a name for the theme first.", "Themes")
+				end
+				local ok, err = UbunLuaU:SaveTheme(name)
+				notify(ok, "Saved \"" .. name .. "\".", err, "Themes")
+				refreshThemes(ok and name or nil)
+			end,
 		})
+		themeList = saved:AddDropdown("UbunLuaUThemeList", {
+			Title = "Saved themes",
+			Values = UbunLuaU:ListThemes(),
+			AllowNull = true,
+			Save = false,
+			Placeholder = "Pick one",
+			Callback = function(name)
+				if name then
+					themeName:SetValue(name, true)
+				end
+				showThemeAutoload()
+			end,
+		})
+		themeActions = saved:AddButtonGroup({
+			Buttons = {
+				{ Title = "Overwrite", Callback = selectedTheme(function(name)
+					window:Dialog({
+						Title = "Overwrite \"" .. name .. "\"?",
+						Content = "Warning: the saved theme will be replaced with your current look. This can't be undone.",
+						Buttons = {
+							{ Title = "Cancel", Style = "Default" },
+							{ Title = "Overwrite", Style = "Danger", Callback = function()
+								local ok, err = UbunLuaU:SaveTheme(name)
+								notify(ok, "Overwrote \"" .. name .. "\".", err, "Themes")
+								refreshThemes(ok and name or nil)
+							end },
+						},
+					})
+				end) },
+				{ Title = "Load", Callback = selectedTheme(function(name)
+					local ok, err = UbunLuaU:LoadTheme(name)
+					notify(ok, "Loaded \"" .. name .. "\".", err, "Themes")
+				end) },
+				{ Title = "Delete", Callback = selectedTheme(function(name)
+					window:Dialog({
+						Title = "Delete \"" .. name .. "\"?",
+						Content = "This permanently removes the theme file.",
+						Buttons = {
+							{ Title = "Cancel", Style = "Default" },
+							{ Title = "Delete", Style = "Danger", Callback = function()
+								if UbunLuaU:GetThemeAutoload() == name then
+									UbunLuaU:SetThemeAutoload(nil)
+								end
+								local ok, err = UbunLuaU:DeleteTheme(name)
+								notify(ok, "Deleted \"" .. name .. "\".", err, "Themes")
+								refreshThemes()
+							end },
+						},
+					})
+				end) },
+				{ Title = "Autoload", Callback = selectedTheme(function(name)
+					if UbunLuaU:GetThemeAutoload() == name then
+						local ok, err = UbunLuaU:SetThemeAutoload(nil)
+						notify(ok, "No theme loads automatically now.", err, "Themes")
+					else
+						local ok, err = UbunLuaU:SetThemeAutoload(name)
+						notify(ok, "\"" .. name .. "\" will load automatically.", err, "Themes")
+					end
+					showThemeAutoload()
+				end) },
+			},
+		})
+
+		showThemeAutoload()
+
+		local about = tab:AddSection("About")
+		about:AddLabel('This UI Library is made by <font color="#3FBF5F">not_.gato</font> on <font color="#5865F2">Discord</font>')
+		about:AddLabel('This UI Library is on <font color="#FFFF00">Beta Testing</font> and may break!')
 		about:AddButton({
 			Title = "Reset settings",
 			Description = "Puts the look and behaviour back to how the script started. Your configs are kept.",
@@ -9561,6 +10869,7 @@ do
 		local function sync()
 			inverted:SetValue(UbunLuaU.RightToLeft, true)
 			buttons:SetValue(window.ControlStyle, true)
+			minimize:SetValue(window.MinimizeAnimation, true)
 			transparent:SetValue(UbunLuaU.Transparent, true)
 			transparency:SetVisible(UbunLuaU.Transparent)
 			transparency:SetValue(Percent(UbunLuaU.Transparency), true)
@@ -9570,7 +10879,7 @@ do
 			animations:SetValue(UbunLuaU.Animations, true)
 			speed:SetVisible(UbunLuaU.Animations)
 			speed:SetValue(Percent(UbunLuaU.AnimationSpeed), true)
-			notifications:SetValue(NotifyTop() and "Top" or "Bottom", true)
+			notifications:SetValue(Notices.Spot(), true)
 			if find(UbunLuaU.FontNames, UbunLuaU.FontName) and fontPicker.Value ~= UbunLuaU.FontName then
 				fontPicker:SetValue(UbunLuaU.FontName, true)
 			end
@@ -9600,54 +10909,11 @@ do
 	local HOTSPOTS = { arrow = vector2(56 / 256, 51 / 256) }
 	local CENTER = vector2(0.5, 0.5)
 	local SIZE = 48
-	local assets, image, connection, shown = {}, nil, nil, nil
+	local image, connection, shown = nil, nil, nil
 	local hooked = false
 
-	local function Decode(text)
-		local native = (type(crypt) == "table" and (crypt.base64decode or crypt.base64_decode)) or base64_decode or base64decode
-		if type(native) == "function" then
-			local ok, result = pcall(native, text)
-			if ok and type(result) == "string" and string.sub(result, 2, 4) == "PNG" then
-				return result
-			end
-		end
-		local alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-		local values = {}
-		for i = 1, 64 do
-			values[string.byte(alphabet, i)] = i - 1
-		end
-		local out, buffer, bits = {}, 0, 0
-		for i = 1, #text do
-			local value = values[string.byte(text, i)]
-			if value then
-				buffer = buffer * 64 + value
-				bits += 6
-				if bits >= 8 then
-					bits -= 8
-					local scale = 2 ^ bits
-					insert(out, string.char(floor(buffer / scale)))
-					buffer %= scale
-				end
-			end
-		end
-		return table.concat(out)
-	end
-
 	local function LoadAsset(kind)
-		if assets[kind] ~= nil then
-			return assets[kind] or nil
-		end
-		local load = (type(getcustomasset) == "function" and getcustomasset) or (type(getsynasset) == "function" and getsynasset)
-		if not load or type(writefile) ~= "function" then
-			return nil
-		end
-		local ok, result = pcall(function()
-			local file = "UbunLuaU_cursor_" .. kind .. ".png"
-			writefile(file, Decode(DATA[kind]))
-			return load(file)
-		end)
-		assets[kind] = ok and result or false
-		return assets[kind] or nil
+		return Hide.Asset("cursor_" .. kind, DATA[kind])
 	end
 
 	local function Restore()
@@ -9673,7 +10939,8 @@ do
 				over, kind = true, window._resizing
 				break
 			end
-			if window.Visible and window.Holder.Visible then
+			local visible = window.Visible and window.Holder.Visible
+			if visible then
 				for index = #window._handles, 1, -1 do
 					local handle = window._handles[index]
 					if Inside(handle.Object, point) then
@@ -9685,7 +10952,7 @@ do
 					break
 				end
 			end
-			if (window.Visible and window.Holder.Visible and Inside(window.Main, point)) or Inside(window.ToggleButton, point) then
+			if (visible and Inside(window.Main, point)) or Inside(window.ToggleButton, point) then
 				over = true
 				break
 			end
@@ -9799,7 +11066,11 @@ UbunLuaU.DialogStyles = table.freeze({ Default = "Default", Suggested = "Suggest
 UbunLuaU.ToggleStyles = table.freeze({ Switch = "Switch", Checkbox = "Checkbox" })
 UbunLuaU.KeybindModes = table.freeze({ Toggle = "Toggle", Hold = "Hold", Always = "Always" })
 UbunLuaU.NotificationTypes = table.freeze({ Info = "Info", Success = "Success", Warning = "Warning", Error = "Error" })
-UbunLuaU.NotificationPositions = table.freeze({ Top = "Top", Bottom = "Bottom" })
+UbunLuaU.NotificationPositions = table.freeze({
+	TopLeft = "TopLeft", Top = "Top", TopRight = "TopRight",
+	BottomLeft = "BottomLeft", BottomCenter = "BottomCenter", BottomRight = "BottomRight",
+	Bottom = "Bottom",
+})
 UbunLuaU.ControlStyles = table.freeze({ Ubuntu = "Ubuntu", MacOS = "macOS" })
 UbunLuaU.ToggleButtonModes = table.freeze({ Auto = "Auto", Always = "Always", Never = "Never" })
 
