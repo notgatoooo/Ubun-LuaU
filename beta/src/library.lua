@@ -2686,7 +2686,7 @@ do
 end
 
 local Gui
-local Notices = { Count = 0 }
+local Notices = { Count = 0, Gap = 8, Lead = 0.12 }
 
 local NotifyTop, PlaceNotifications, ExternalScale, SyncNotifyScale, EnsureGui
 
@@ -2964,7 +2964,8 @@ do
 		local spot = Notices.Spot()
 		local x, y = Notices.Spots[spot][1], Notices.Spots[spot][2]
 		local top = y == 0
-		local height = Notices.List.AbsoluteContentSize.Y
+		local gap = Notices.Gap * (Notices.Scale and Notices.Scale.Scale or 1)
+		local height = max(Notices.List.AbsoluteContentSize.Y - gap, 0)
 		local offset = NotifyOffset()
 
 		if top and x ~= 0.5 then
@@ -2981,6 +2982,12 @@ do
 			for _, child in ipairs(Notices.Holder:GetChildren()) do
 				if child:IsA("Frame") then
 					child.LayoutOrder = top and -abs(child.LayoutOrder) or abs(child.LayoutOrder)
+					local fader = child:FindFirstChild("Fader")
+					if fader then
+						local edge = top and 0 or 1
+						fader.AnchorPoint = vector2(0, edge)
+						fader.Position = udim2(0, fader.Position.X.Offset, edge, fader.Position.Y.Offset)
+					end
 				end
 			end
 		end
@@ -3050,7 +3057,7 @@ do
 		})
 		MirrorSkip[Notices.Holder] = "self"
 		Notices.Scale = Create("UIScale", { Parent = Notices.Holder })
-		Notices.List = List(Notices.Holder, 8)
+		Notices.List = List(Notices.Holder, 0)
 		Notices.Target = nil
 		Connect(Notices.List:GetPropertyChangedSignal("AbsoluteContentSize"), PlaceNotifications)
 		Connect(UserInputService.InputBegan, function(input)
@@ -3183,7 +3190,9 @@ function UbunLuaU:Notify(config: (NotifyConfig | string)?)
 	end
 
 	local spot = Notices.Spots[Notices.Spot()]
-	local hidden = spot[1] == 0.5 and fromOffset(0, spot[2] == 0 and -14 or 14) or fromOffset(spot[1] == 0 and -36 or 36, 0)
+	local hiddenX = spot[1] == 0.5 and 0 or (spot[1] == 0 and -36 or 36)
+	local hiddenY = spot[1] == 0.5 and (spot[2] == 0 and -14 or 14) or 0
+	local startEdge = NotifyTop() and 0 or 1
 
 	local wrap = Create("Frame", {
 		Name = "Notification",
@@ -3196,7 +3205,8 @@ function UbunLuaU:Notify(config: (NotifyConfig | string)?)
 		Name = "Fader",
 		BackgroundTransparency = 1,
 		GroupTransparency = 1,
-		Position = hidden,
+		AnchorPoint = vector2(0, startEdge),
+		Position = udim2(0, hiddenX, startEdge, hiddenY),
 		Size = udim2(1, 0, 0, 0),
 		AutomaticSize = AUTO.Y,
 		Parent = wrap,
@@ -3355,7 +3365,10 @@ function UbunLuaU:Notify(config: (NotifyConfig | string)?)
 		return max(Notices.Scale.Scale, 0.01)
 	end
 	local function measure()
-		return fader.AbsoluteSize.Y / scale()
+		return fader.AbsoluteSize.Y / scale() + Notices.Gap
+	end
+	local function place(x, y)
+		return udim2(0, x, fader.AnchorPoint.Y, y)
 	end
 
 	local timer = { Left = duration, Token = 0 }
@@ -3393,9 +3406,9 @@ function UbunLuaU:Notify(config: (NotifyConfig | string)?)
 		end
 		self.Closed = true
 		timer.Token += 1
-		local target = hidden
+		local target = place(hiddenX, hiddenY)
 		if direction then
-			target = fromOffset(direction * (fader.AbsoluteSize.X / scale() + 24), 0)
+			target = place(direction * (fader.AbsoluteSize.X / scale() + 24), 0)
 		end
 		local _, time = Tween(fader, { Position = target, GroupTransparency = 1 }, direction and 0.22 or 0.25)
 		delay(time, function()
@@ -3434,7 +3447,7 @@ function UbunLuaU:Notify(config: (NotifyConfig | string)?)
 			if #samples > 4 then
 				remove(samples, 1)
 			end
-			fader.Position = fromOffset(dx / scale(), 0)
+			fader.Position = place(dx / scale(), 0)
 			fader.GroupTransparency = clamp(abs(dx) / width, 0, 0.85)
 		end, function()
 			held = false
@@ -3453,7 +3466,7 @@ function UbunLuaU:Notify(config: (NotifyConfig | string)?)
 			if abs(offset) > width * 0.35 or (abs(speed) > 700 and math.sign(speed) == direction) then
 				notification:Close(direction)
 			else
-				Tween(fader, { Position = fromOffset(0, 0), GroupTransparency = 0 }, 0.3)
+				Tween(fader, { Position = place(0, 0), GroupTransparency = 0 }, 0.3)
 				resume()
 			end
 		end)
@@ -3478,10 +3491,31 @@ function UbunLuaU:Notify(config: (NotifyConfig | string)?)
 		if notification.Closed or not wrap.Parent then
 			return
 		end
+		local lead = 0
+		for _, other in ipairs(Notices.Holder:GetChildren()) do
+			if other ~= wrap and other:IsA("Frame") then
+				if UbunLuaU.Animations then
+					lead = Notices.Lead / max(UbunLuaU.AnimationSpeed, 0.05)
+				end
+				break
+			end
+		end
 		notification.Shown = true
 		Tween(wrap, { Size = udim2(1, 0, 0, measure()) }, 0.3)
-		Tween(fader, { Position = fromOffset(0, 0), GroupTransparency = 0 }, 0.35)
-		resume()
+		local function reveal()
+			if notification.Closed or not wrap.Parent then
+				return
+			end
+			if not swipe.Active then
+				Tween(fader, { Position = place(0, 0), GroupTransparency = 0 }, 0.35)
+			end
+			resume()
+		end
+		if lead > 0 then
+			delay(lead, reveal)
+		else
+			reveal()
+		end
 	end)
 
 	Adopt(wrap)
@@ -4733,7 +4767,7 @@ function Container:AddSlider(a, b)
 		LayoutOrder = 2,
 		Parent = element.Stack,
 	})
-	Padding(rail, 0, 14, 10, 14)
+	Padding(rail, 0, 16, 10, 16)
 	local track = Create("Frame", {
 		Name = "Track",
 		AnchorPoint = vector2(0, 0.5),
@@ -4750,7 +4784,7 @@ function Container:AddSlider(a, b)
 		Name = "Knob",
 		AnchorPoint = vector2(0.5, 0.5),
 		Position = fromScale(0, 0.5),
-		Size = fromOffset(18, 18),
+		Size = fromOffset(28, 18),
 		ZIndex = 2,
 		Parent = track,
 	})
@@ -4761,30 +4795,47 @@ function Container:AddSlider(a, b)
 		Name = "Hit",
 		BackgroundTransparency = 1,
 		AnchorPoint = vector2(0, 0.5),
-		Position = udim2(0, -8, 0.5, 0),
-		Size = udim2(1, 16, 0, 28),
+		Position = udim2(0, -16, 0.5, 0),
+		Size = udim2(1, 32, 0, 28),
 		ZIndex = 3,
 		Parent = track,
 	})
 	element._fill, element._knob, element._box = fill, knob, box
 
-	local hovered = false
+	local DRAG_THRESHOLD, HOLD_DELAY = 2, 0.35
+	local hovered, moving, waiting = false, false, false
+	local lastX, movedAt = 0, 0
+	local shownWidth, shownGrips = 28, false
 	local grips
 	local function gripColor()
 		return Darken(Theme.Knob, 0.3)
 	end
 	local function sizeKnob()
-		local held = element.Dragging
-		local size = hovered and 20 or 18
-		Tween(knob, { Size = held and fromOffset(26, 18) or fromOffset(size, size) }, 0.2)
-		if held and not grips then
+		if not knob.Parent then
+			return
+		end
+		local width, height = 28, 18
+		if moving then
+			width, height = 32, 22
+		elseif hovered and not element.Dragging then
+			width, height = 30, 19
+		end
+		if width ~= shownWidth then
+			shownWidth = width
+			Tween(knob, { Size = fromOffset(width, height) }, 0.2)
+		end
+		if moving == shownGrips then
+			return
+		end
+		shownGrips = moving
+		if not grips then
 			grips = {}
 			for index = -1, 1 do
 				local grip = Create("Frame", {
 					Name = "Grip",
 					AnchorPoint = vector2(0.5, 0.5),
-					Position = udim2(0.5, index * 4, 0.5, 0),
-					Size = fromOffset(2, 8),
+					Position = udim2(0.5, index * 5, 0.5, 0),
+					Size = fromOffset(2, 9),
 					BackgroundTransparency = 1,
 					ZIndex = 2,
 					Parent = knob,
@@ -4794,10 +4845,36 @@ function Container:AddSlider(a, b)
 				insert(grips, grip)
 			end
 		end
-		if grips then
-			for _, grip in grips do
-				Tween(grip, { BackgroundTransparency = held and 0 or 1 }, 0.15)
-			end
+		for _, grip in grips do
+			Tween(grip, { BackgroundTransparency = moving and 0 or 1 }, 0.15)
+		end
+	end
+	local function settle()
+		waiting = false
+		if not moving then
+			return
+		end
+		local left = movedAt + HOLD_DELAY - clock()
+		if left > 0.01 then
+			waiting = true
+			delay(left, settle)
+		else
+			moving = false
+			sizeKnob()
+		end
+	end
+	local function trackMotion(x)
+		if element.Locked or abs(x - lastX) < DRAG_THRESHOLD then
+			return
+		end
+		lastX, movedAt = x, clock()
+		if not moving then
+			moving = true
+			sizeKnob()
+		end
+		if not waiting then
+			waiting = true
+			delay(HOLD_DELAY, settle)
 		end
 	end
 	Hover(hit, function()
@@ -4809,6 +4886,9 @@ function Container:AddSlider(a, b)
 	end)
 
 	local function update(position)
+		if element.Locked or not track.Parent then
+			return
+		end
 		local x, width = track.AbsolutePosition.X, track.AbsoluteSize.X
 		if width > 0 then
 			local ratio = clamp((position.X - x) / width, 0, 1)
@@ -4823,12 +4903,18 @@ function Container:AddSlider(a, b)
 		if element.Locked or not IsPointer(input) then
 			return
 		end
+		EndDrag()
 		element.Dragging = true
 		element._dragStart = element.Value
+		lastX = input.Position.X
 		SetScrolling(element, false)
 		sizeKnob()
-		BeginDrag(input, update, function()
+		BeginDrag(input, function(position)
+			trackMotion(position.X)
+			update(position)
+		end, function()
 			element.Dragging = false
+			moving = false
 			SetScrolling(element, true)
 			sizeKnob()
 			if element.Finished and element.Value ~= element._dragStart then
