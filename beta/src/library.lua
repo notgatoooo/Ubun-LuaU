@@ -3422,7 +3422,7 @@ local function Card(container, opts: ElementOptions, kind: string, clickable: bo
 		elseif element.Style == "Danger" then
 			return Theme.Error
 		end
-		return element.Locked and Theme.ElementBorder:Lerp(Theme.Accent, 0.55) or Theme.ElementBorder
+		return Theme.ElementBorder
 	end)
 	Bind(frame, {
 		BackgroundColor3 = function()
@@ -3696,31 +3696,94 @@ function Element:_Interrupt()
 	end
 end
 
-function Element:_FadeLock(shown, duration)
-	for _, fade in ipairs(self._lockFades) do
-		Tween(fade[1], { [fade[2]] = shown and fade[3] or 1 }, duration)
-	end
+local function Italicize(label)
+	local entry = FontRegistry[label]
+	SetFace(label, function()
+		local face = Fonts[entry.Weight] or Fonts.Regular
+		return Font.new(face.Family, face.Weight, Enum.FontStyle.Italic)
+	end)
 end
 
 function Element:_FitLock()
-	local width = self._lock.AbsoluteSize.X / max(self.Window:GetScale(), 0.01)
-	if width <= 0 then
+	local scale = max(self.Window:GetScale(), 0.01)
+	local width = self._lock.AbsoluteSize.X / scale
+	if width <= 0 or not self.Locked then
 		return
 	end
-	local wide = width >= 150
-	local padding = self._lockPadding
-	local trailing = udim(0, wide and 12 or 4)
-	self._lockLabel.Visible = wide
+	self._lockLabel.Visible = width >= 150
 	self._lockLimit.MaxSize = vector2(max(floor(width * 0.55) - 46, 40), math.huge)
-	if Mirrored[padding] then
-		padding.PaddingLeft = trailing
-	else
-		padding.PaddingRight = trailing
+	self.Labels.Size = udim2(1, -(floor(self._lockPill.AbsoluteSize.X / scale) + 12), 0, 0)
+	self:_HideControls()
+end
+
+function Element:_HideControls()
+	local saved = self._lockSaved
+	if not saved then
+		return
+	end
+	local function hide(parent, keep)
+		for _, child in ipairs(parent:GetChildren()) do
+			if child ~= keep and child:IsA("GuiObject") and child.Visible then
+				saved.Hidden[child] = true
+				child.Visible = false
+			end
+		end
+	end
+	hide(self.Header, self.Labels)
+	hide(self.Stack, self.Header)
+end
+
+function Element:_StyleLock(locked)
+	if locked then
+		if self._lockSaved then
+			return
+		end
+		local padding = self.Header:FindFirstChildOfClass("UIPadding")
+		local saved = {
+			Hidden = {},
+			Size = self.Labels.Size,
+			Padding = padding,
+			Bottom = padding and padding.PaddingBottom,
+			Text = {},
+		}
+		self._lockSaved = saved
+		if padding then
+			padding.PaddingBottom = udim(0, 12)
+		end
+		for label, transparency in { [self.TitleLabel] = 0.45, [self.DescLabel] = 0.6 } do
+			local entry = FontRegistry[label]
+			saved.Text[label] = { Transparency = label.TextTransparency, Face = entry and entry.Face }
+			Italicize(label)
+			Tween(label, { TextTransparency = transparency }, 0.2)
+		end
+		self:_HideControls()
+		return
+	end
+
+	local saved = self._lockSaved
+	if not saved then
+		return
+	end
+	self._lockSaved = nil
+	for child in saved.Hidden do
+		child.Visible = true
+	end
+	self.Labels.Size = saved.Size
+	if saved.Padding then
+		saved.Padding.PaddingBottom = saved.Bottom
+	end
+	for label, original in saved.Text do
+		local entry = FontRegistry[label]
+		if entry then
+			entry.Face = original.Face
+			local ok, face = pcall(original.Face or function() end)
+			label.FontFace = ok and typeof(face) == "Font" and face or Fonts[entry.Weight] or Fonts.Regular
+		end
+		Tween(label, { TextTransparency = original.Transparency }, 0.2)
 	end
 end
 
 function Element:_BuildLock()
-	local radius = (self.Boxed or self.Container.Owner) and 8 or 12
 	local cover = Create("TextButton", {
 		Name = "Lock",
 		Size = fromScale(1, 1),
@@ -3729,22 +3792,8 @@ function Element:_BuildLock()
 		Visible = false,
 		Parent = self.Frame,
 	})
-	Bind(cover, { BackgroundColor3 = "Background" })
-	Create("UIGradient", {
-		Transparency = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 0.55),
-			NumberSequenceKeypoint.new(0.5, 0.25),
-			NumberSequenceKeypoint.new(1, 0),
-		}),
-		Parent = cover,
-	})
 
-	self._lockCorner = Corner(cover, radius)
-	if self._edgeTop then
-		Element._Edges(self._lockCorner, self._edgeTop, self._edgeBottom)
-	end
-
-	local rest = udim2(1, -10, 0.5, 0)
+	local rest = udim2(1, -14, 0.5, 0)
 	local pill = Create("Frame", {
 		Name = "Badge",
 		AnchorPoint = vector2(1, 0.5),
@@ -3755,33 +3804,27 @@ function Element:_BuildLock()
 		ZIndex = 2,
 		Parent = cover,
 	})
-	Bind(pill, { BackgroundColor3 = "Notification" })
-	Corner(pill, PILL)
-	local outline = Stroke(pill, "Accent")
-	outline.Transparency = 1
-	local padding = Padding(pill, 0, 12, 0, 4)
-	List(pill, 8, Enum.FillDirection.Horizontal, nil, Enum.VerticalAlignment.Center)
-
-	local chip = Create("Frame", {
-		Name = "Chip",
-		Size = fromOffset(22, 22),
-		BackgroundTransparency = 1,
-		LayoutOrder = 1,
-		Parent = pill,
-	})
-	Bind(chip, { BackgroundColor3 = "Accent" })
-	Corner(chip, PILL)
+	List(pill, 9, Enum.FillDirection.Horizontal, nil, Enum.VerticalAlignment.Center)
 
 	local function ink()
-		return Theme.AccentText
+		return Theme.SubText
 	end
+
+	local label = Text(pill, "", 12, "Regular", ink, {
+		Size = fromOffset(0, 30),
+		AutomaticSize = AUTO.X,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		TextTransparency = 1,
+		LayoutOrder = 1,
+	})
+	Italicize(label)
+
 	local padlock = Create("Frame", {
 		Name = "Padlock",
-		AnchorPoint = vector2(0.5, 0.5),
-		Position = fromScale(0.5, 0.5),
 		Size = fromOffset(10, 13),
 		BackgroundTransparency = 1,
-		Parent = chip,
+		LayoutOrder = 2,
+		Parent = pill,
 	})
 	MirrorSkip[padlock] = "children"
 	local shackle = Create("Frame", {
@@ -3805,56 +3848,18 @@ function Element:_BuildLock()
 	})
 	Bind(body, { BackgroundColor3 = ink })
 	Corner(body, 2)
-	local keyhole = Create("Frame", {
-		Name = "Keyhole",
-		AnchorPoint = vector2(0.5, 0.5),
-		Position = fromScale(0.5, 0.5),
-		Size = fromOffset(2, 3),
-		BackgroundTransparency = 1,
-		ZIndex = 3,
-		Parent = body,
-	})
-	Bind(keyhole, { BackgroundColor3 = "Accent" })
-	Corner(keyhole, PILL)
 
-	local label = Text(pill, "", 12, "Medium", "Text", {
-		Size = fromOffset(0, 30),
-		AutomaticSize = AUTO.X,
-		TextTruncate = Enum.TextTruncate.AtEnd,
-		TextTransparency = 1,
-		LayoutOrder = 2,
-	})
-
-	self._lock, self._lockLabel, self._lockPadding, self._lockShackle = cover, label, padding, shackle
+	self._lock, self._lockLabel, self._lockPill, self._lockShackle = cover, label, pill, shackle
 	self._lockLimit = Create("UISizeConstraint", { Parent = label })
-	self._lockFades = {
-		{ cover, "BackgroundTransparency", 0.2 },
-		{ pill, "BackgroundTransparency", 0 },
-		{ outline, "Transparency", 0.45 },
-		{ chip, "BackgroundTransparency", 0 },
-		{ loop, "Transparency", 0 },
-		{ body, "BackgroundTransparency", 0 },
-		{ keyhole, "BackgroundTransparency", 0 },
-		{ label, "TextTransparency", 0 },
-	}
+	self._lockLoop, self._lockBody = loop, body
 	Adopt(cover)
 
-	local function highlight(active, duration)
-		Tween(outline, { Transparency = active and 0 or 0.45 }, duration)
-	end
-
-	cover:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+	local function fit()
 		self:_FitLock()
-	end)
-	Hover(cover, function()
-		if self.Locked then
-			highlight(true, 0.15)
-		end
-	end, function()
-		if self.Locked then
-			highlight(false, 0.2)
-		end
-	end)
+	end
+	cover:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
+	pill:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
+
 	local taps = 0
 	cover.Activated:Connect(function()
 		if not self.Locked then
@@ -3862,19 +3867,13 @@ function Element:_BuildLock()
 		end
 		taps += 1
 		local tap = taps
-		highlight(true, 0.1)
-		for step, offset in ipairs({ -16, -6, -13, -10 }) do
+		for step, offset in ipairs({ -20, -10, -17, -14 }) do
 			delay((step - 1) * 0.06, function()
 				if tap == taps and pill.Parent then
 					Tween(pill, { Position = step == 4 and rest or udim2(1, offset, 0.5, 0) }, 0.06)
 				end
 			end)
 		end
-		delay(0.6, function()
-			if tap == taps and self.Locked and pill.Parent then
-				highlight(false, 0.3)
-			end
-		end)
 		local origin = pill.AbsolutePosition
 		local token = ShowTooltip(self._lockReason, vector2(origin.X, origin.Y))
 		if token then
@@ -3900,9 +3899,12 @@ function Element:Lock(reason)
 	self._lockReason = tostring(reason or "Locked")
 	self._lockLabel.Text = self._lockReason
 	self._lock.Visible = true
+	self:_StyleLock(true)
 	Tween(self._lockShackle, { Position = fromOffset(2, 2) }, 0.15)
 	self:_FitLock()
-	self:_FadeLock(true, 0.2)
+	Tween(self._lockLoop, { Transparency = 0 }, 0.2)
+	Tween(self._lockBody, { BackgroundTransparency = 0 }, 0.2)
+	Tween(self._lockLabel, { TextTransparency = 0 }, 0.2)
 	return self
 end
 
@@ -3913,13 +3915,11 @@ function Element:Unlock()
 	self.Locked = false
 	Refresh(self.Stroke, 0.2)
 	if self._lock then
-		Tween(self._lockShackle, { Position = fromOffset(2, 0) }, 0.15)
-		self:_FadeLock(false, 0.25)
-		delay(0.25 / max(UbunLuaU.AnimationSpeed, 0.05), function()
-			if not self.Locked then
-				self._lock.Visible = false
-			end
-		end)
+		self:_StyleLock(false)
+		Set(self._lockLoop, { Transparency = 1 })
+		Set(self._lockBody, { BackgroundTransparency = 1 })
+		Set(self._lockLabel, { TextTransparency = 1 })
+		self._lock.Visible = false
 	end
 	return self
 end
@@ -7866,9 +7866,6 @@ function Section:_UpdateSeparators()
 				if element._edgeTop ~= top or element._edgeBottom ~= bottom then
 					element._edgeTop, element._edgeBottom = top, bottom
 					Element._Edges(element._corner, top, bottom)
-					if element._lockCorner then
-						Element._Edges(element._lockCorner, top, bottom)
-					end
 				end
 			end
 		end
