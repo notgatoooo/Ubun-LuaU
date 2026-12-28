@@ -2189,6 +2189,61 @@ local function IsShown(gui)
 	return current ~= nil and current ~= Hide.Bin
 end
 
+Hide.Passthrough = Keep()
+
+function Hide.Within(gui, point)
+	local position, size = gui.AbsolutePosition, gui.AbsoluteSize
+	return point.X >= position.X and point.Y >= position.Y and point.X <= position.X + size.X and point.Y <= position.Y + size.Y
+end
+
+function Hide.Covers(node, point)
+	if not node:IsA("GuiObject") or not node.Visible or Hide.Passthrough[node] then
+		return false
+	end
+	local inside = Hide.Within(node, point)
+	if inside and (node.Active or node:IsA("GuiButton") or node:IsA("TextBox") or node.BackgroundTransparency < 1) then
+		return true
+	end
+	if inside or not node.ClipsDescendants then
+		for _, child in node:GetChildren() do
+			if Hide.Covers(child, point) then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+function Hide.IsTopmost(target, point)
+	if not Hide.Within(target, point) then
+		return false
+	end
+	local node = target
+	while node:IsA("GuiObject") do
+		local parent = node.Parent
+		if not parent then
+			return false
+		end
+		local nested = parent:IsA("GuiObject")
+		if nested and parent.ClipsDescendants and not Hide.Within(parent, point) then
+			return false
+		end
+		local later = false
+		for _, sibling in parent:GetChildren() do
+			if sibling == node then
+				later = true
+			elseif sibling:IsA("GuiObject") then
+				local above = sibling.ZIndex > node.ZIndex or (not nested and later and sibling.ZIndex == node.ZIndex)
+				if above and Hide.Covers(sibling, point) then
+					return false
+				end
+			end
+		end
+		node = parent
+	end
+	return true
+end
+
 local Hover
 do
 	local function CheckHover()
@@ -5708,6 +5763,7 @@ do
 			svFill.Size = fromScale(36 / 128, 36 / 128)
 		end
 		MirrorSkip[svPointer] = "all"
+		Hide.Passthrough[svPointer] = true
 
 		local hue = Create("TextButton", {
 			Name = "Hue",
@@ -5959,8 +6015,19 @@ do
 		end
 	end
 
+	function ColorPicker:_CanPoint(point)
+		local ui, window = self._ui, self.Window
+		if not (self.Opened and ui.Dropper and window.Visible and window.Holder.Visible and IsShown(ui.SV)) or GuiService.MenuIsOpen then
+			return false
+		end
+		if self._dragging then
+			return true
+		end
+		return not self.Locked and Peers.Owns(point) and (Hide.IsTopmost(ui.SV, point) or Hide.IsTopmost(ui.HueBar, point))
+	end
+
 	function ColorPicker:_StartPointer()
-		if self._hover or self.Locked or UbunLuaU.PickingColor or not self._ui.Dropper then
+		if self._hover or UbunLuaU.PickingColor or not self:_CanPoint(UserInputService:GetMouseLocation() - GuiService:GetGuiInset()) then
 			return
 		end
 		UbunLuaU.PickingColor = true
@@ -5985,14 +6052,9 @@ do
 	end
 
 	function ColorPicker:_PlacePointer()
-		local pointer, sv, window = self._ui.SVPointer, self._ui.SV, self.Window
+		local pointer = self._ui.SVPointer
 		local point = UserInputService:GetMouseLocation() - GuiService:GetGuiInset()
-		local inside = false
-		for _, target in { sv, self._ui.HueBar } do
-			local corner, size = target.AbsolutePosition, target.AbsoluteSize
-			inside = inside or (point.X >= corner.X and point.Y >= corner.Y and point.X <= corner.X + size.X and point.Y <= corner.Y + size.Y)
-		end
-		if not (self.Opened and window.Visible and window.Holder.Visible and IsShown(sv) and (self._dragging or inside)) then
+		if not self:_CanPoint(point) then
 			self:_StopPointer()
 			return
 		end
