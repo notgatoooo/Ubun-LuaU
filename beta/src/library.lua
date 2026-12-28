@@ -6467,6 +6467,7 @@ do
 
 	function ColorPicker:Destroy()
 		self:_StopPointer()
+		Pickers[self] = nil
 		self._ui.SVPointer:Destroy()
 		Element.Destroy(self)
 	end
