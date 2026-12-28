@@ -1420,6 +1420,7 @@ local function ContrastText(color: Color3): Color3
 	return Luminance(color) > 0.6 and RGB(16, 16, 20) or WHITE
 end
 
+return (function()
 local function Clearness(): number
 	return UbunLuaU.Transparent and UbunLuaU.Transparency or 0
 end
@@ -11474,6 +11475,7 @@ do
 end
 
 return UbunLuaU
+end)()
 end
 
 local loaded, result = xpcall(LoadLibrary, function(problem)
