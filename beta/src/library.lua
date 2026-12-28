@@ -895,7 +895,6 @@ local XALIGN = Enum.TextXAlignment
 local PILL = udim(1, 0)
 local WHITE, BLACK = Color3.new(1, 1, 1), Color3.new(0, 0, 0)
 local TOPBAR, TAB_HEIGHT, TAB_GAP = 46, 34, 3
-local FOLD_EDGE = 0.1
 
 local Theme, ThemeBase = {}, nil
 local Keep
@@ -4085,6 +4084,15 @@ function Container:AddToggle(a, b)
 		local stroke = Stroke(track, function()
 			return element.Value and Theme.Accent or Theme.ToggleBorder
 		end)
+		for index, mark in ipairs({ "I", "O" }) do
+			local side = index - 1
+			Text(track, mark, 12, "Bold", index == 1 and "AccentText" or "SubText", {
+				AnchorPoint = vector2(0.5, 0.5),
+				Position = udim2(side, (1 - 2 * side) * (span - rest) / 2, 0.5, 0),
+				Size = fromOffset(span - rest, 24),
+				TextXAlignment = XALIGN.Center,
+			})
+		end
 		local knob = Create("Frame", {
 			Name = "Knob",
 			AnchorPoint = vector2(0, 0.5),
@@ -7801,26 +7809,6 @@ do
 			Parent = fade,
 		})
 		window._fade, window._slot, window._progress = fade, slot, 0
-		window._animation = 0
-		window._clip = Create("CanvasGroup", {
-			Name = "Collapse",
-			BackgroundTransparency = 1,
-			AnchorPoint = vector2(0.5, 0.5),
-			Position = fromScale(0.5, 0.5),
-			ClipsDescendants = true,
-			Visible = false,
-			Parent = holder,
-		})
-		Create("UIGradient", {
-			Rotation = 90,
-			Transparency = NumberSequence.new({
-				NumberSequenceKeypoint.new(0, 1),
-				NumberSequenceKeypoint.new(FOLD_EDGE, 0),
-				NumberSequenceKeypoint.new(1 - FOLD_EDGE, 0),
-				NumberSequenceKeypoint.new(1, 1),
-			}),
-			Parent = window._clip,
-		})
 		local shadow = Create("ImageLabel", {
 			Name = "Shadow",
 			AnchorPoint = vector2(0.5, 0.5),
@@ -8317,7 +8305,6 @@ do
 		end
 		window._controls = { Ubuntu = controls, macOS = lights }
 		window:SetControlStyle(config.ControlStyle)
-		window:SetMinimizeAnimation(config.MinimizeAnimation)
 		searchButton.Activated:Connect(function()
 			window:SetSearchOpen(not window.SearchOpen)
 		end)
@@ -8346,7 +8333,6 @@ do
 			Transparent = self.Transparent, Transparency = self.Transparency,
 			Animations = self.Animations, AnimationSpeed = self.AnimationSpeed,
 			NotificationPosition = self.NotificationPosition or "Top", ControlStyle = window.ControlStyle,
-			MinimizeAnimation = window.MinimizeAnimation,
 			RightToLeft = self.RightToLeft, ToggleKey = window.ToggleKey,
 		}
 		window:Show()
@@ -8409,8 +8395,8 @@ function Window:_CreateToggleButton(config)
 	local popFrame = Create("Frame", {
 		Name = "Pop",
 		BackgroundTransparency = 1,
-		AnchorPoint = vector2(0.5, 0.5),
-		Position = fromScale(0.5, 0.5),
+		AnchorPoint = vector2(0.5, 0),
+		Position = fromScale(0.5, 0),
 		Size = udim2(0, 0, 1, 0),
 		AutomaticSize = AUTO.X,
 		ZIndex = 90,
@@ -8419,14 +8405,11 @@ function Window:_CreateToggleButton(config)
 	local pop = Create("UIScale", { Scale = 0, Parent = popFrame })
 	local button = Create("TextButton", {
 		Name = "Button",
-		AnchorPoint = vector2(0, 0.5),
-		Position = fromScale(0, 0.5),
-		Size = fromOffset(0, height),
+		Size = udim2(0, 0, 1, 0),
 		AutomaticSize = AUTO.X,
 		ZIndex = 90,
 		Parent = popFrame,
 	})
-	MirrorSkip[button] = "self"
 	Corner(button, PILL)
 	Stroke(button, "Border")
 	Bind(button, { BackgroundColor3 = "Headerbar" })
@@ -8479,7 +8462,6 @@ function Window:_CreateToggleButton(config)
 		self:Toggle()
 	end)
 	self.ToggleButton, self._togglePop, self._buttonScale, self._toggleLabel = holder, pop, fit, label
-	self._toggleClip = popFrame
 end
 
 function Window:_WantsToggleButton()
@@ -8502,44 +8484,16 @@ function Window:_UpdateToggleButton()
 	PlaceNotifications()
 	self._toggleToken = (self._toggleToken or 0) + 1
 	local token = self._toggleToken
-	local pop, clip = self._togglePop, self._toggleClip
-	local collapse = self.MinimizeAnimation == "Collapse" and UbunLuaU.Animations
-	local open, closed = udim2(0, 0, 1, 0), udim2()
 	if wanted then
-		local appearing = not holder.Visible
 		holder.Visible = true
-		if collapse then
-			if appearing then
-				clip.Size = closed
-			end
-			pop.Scale = 1
-			clip.ClipsDescendants = true
-			local _, time = Tween(clip, { Size = open }, 0.35)
-			delay(time, function()
-				if token == self._toggleToken then
-					clip.ClipsDescendants = false
-				end
-			end)
-			return
-		end
-		clip.Size, clip.ClipsDescendants = open, false
 		if UbunLuaU.Animations then
-			if appearing then
-				pop.Scale = 0
-			end
 			local seconds = 0.4 / max(UbunLuaU.AnimationSpeed, 0.05)
-			TweenService:Create(pop, newTweenInfo(seconds, Enum.EasingStyle.Back, OUT), { Scale = 1 }):Play()
+			TweenService:Create(self._togglePop, newTweenInfo(seconds, Enum.EasingStyle.Back, OUT), { Scale = 1 }):Play()
 		else
-			pop.Scale = 1
+			self._togglePop.Scale = 1
 		end
 	else
-		local time
-		if collapse then
-			clip.ClipsDescendants = true
-			time = select(2, Tween(clip, { Size = closed }, 0.35))
-		else
-			time = select(2, Tween(pop, { Scale = 0 }, 0.2))
-		end
+		local _, time = Tween(self._togglePop, { Scale = 0 }, 0.2)
 		delay(time, function()
 			if token == self._toggleToken then
 				holder.Visible = false
@@ -8595,29 +8549,14 @@ do
 	local SHRUNK = 0.7
 
 	local function Stop(window)
-		window._animation += 1
-		window._animating = false
 		if window._fadeJob then
 			Pulse.Remove(window._fadeJob)
 			window._fadeJob = nil
 		end
 	end
 
-	local function Unclip(window)
-		local rest = window._rest
-		if not rest then
-			return
-		end
-		window._rest = nil
-		local body = window.Body
-		body.Parent = window.Holder
-		body.AnchorPoint, body.Position, body.Size = rest.AnchorPoint, rest.Position, fromScale(1, 1)
-		window._clip.Visible = false
-	end
-
 	local function Settle(window)
 		Stop(window)
-		Unclip(window)
 		if window.Body.Parent ~= window.Holder then
 			window.Body.Parent = window.Holder
 		end
@@ -8640,8 +8579,6 @@ do
 			Settle(window)
 			return
 		end
-		Unclip(window)
-		window._animating = true
 		window._fade.Visible = true
 		window.Body.Parent = window._slot
 		window.Holder.Visible = true
@@ -8659,43 +8596,6 @@ do
 		Pulse.Add(job)
 	end
 
-	local function Collapse(window)
-		Stop(window)
-		if not UbunLuaU.Animations then
-			Settle(window)
-			return
-		end
-		local holder, body, clip = window.Holder, window.Body, window._clip
-		local size = holder.Size
-		local open, closed = udim2(1, 48, 0, floor((size.Y.Offset + 48) / (1 - 2 * FOLD_EDGE))), udim2(1, 48, 0, 0)
-		if not window._rest then
-			window._rest = { AnchorPoint = body.AnchorPoint, Position = body.Position }
-			clip.Size = window.Visible and closed or open
-			body.AnchorPoint, body.Position = vector2(0.5, 0.5), fromScale(0.5, 0.5)
-			body.Size = fromOffset(size.X.Offset, size.Y.Offset)
-			body.Parent = clip
-		end
-		window._animating = true
-		window._fade.Visible = false
-		window.UIScale.Scale = window.BaseScale
-		clip.Visible, holder.Visible = true, true
-		local token = window._animation
-		local _, time = Tween(clip, { Size = window.Visible and open or closed }, 0.35)
-		delay(time, function()
-			if token == window._animation then
-				Settle(window)
-			end
-		end)
-	end
-
-	local function Animate(window)
-		if window.MinimizeAnimation == "Collapse" then
-			Collapse(window)
-		else
-			Fade(window)
-		end
-	end
-
 	function Window:_CancelFade()
 		Stop(self)
 	end
@@ -8708,8 +8608,8 @@ do
 		self.Visible = true
 		self.Holder.Position = self._home
 		if wasHidden then
-			Animate(self)
-		elseif not self._animating then
+			Fade(self)
+		elseif not self._fadeJob then
 			Settle(self)
 		end
 		self:_UpdateToggleButton()
@@ -8722,7 +8622,7 @@ do
 		end
 		self.Visible = false
 		HideTooltip()
-		Animate(self)
+		Fade(self)
 		self:_UpdateToggleButton()
 		return self
 	end
@@ -8743,13 +8643,6 @@ function Window:Minimize(state: boolean?)
 		return self:Hide()
 	end
 	return self:Show()
-end
-
-function Window:SetMinimizeAnimation(style)
-	local collapse = type(style) == "string" and lower(style) == "collapse"
-	self.MinimizeAnimation = collapse and "Collapse" or "Fade"
-	SettingsChanged()
-	return self
 end
 
 function Window:_PinPages()
@@ -8799,7 +8692,6 @@ function Window:ResetSettings()
 	UbunLuaU.AnimationSpeed = defaults.AnimationSpeed
 	UbunLuaU:SetNotificationPosition(defaults.NotificationPosition)
 	self:SetControlStyle(defaults.ControlStyle)
-	self:SetMinimizeAnimation(defaults.MinimizeAnimation)
 	UbunLuaU:SetRightToLeft(defaults.RightToLeft)
 	self:SetToggleKey(defaults.ToggleKey)
 	SettingsChanged()
@@ -10458,14 +10350,6 @@ do
 				window:SetControlStyle(style)
 			end,
 		})
-		local minimize = look:AddSegmented("UbunLuaUMinimizeAnimation", {
-			Title = "Minimize Animation",
-			Values = { "Fade", "Collapse" },
-			Default = window.MinimizeAnimation,
-			Callback = function(style)
-				window:SetMinimizeAnimation(style)
-			end,
-		})
 		local transparent = look:AddToggle("UbunLuaUTransparent", {
 			Title = "See-through",
 			Description = "Lets the game show through the window.",
@@ -10881,7 +10765,6 @@ do
 		local function sync()
 			inverted:SetValue(UbunLuaU.RightToLeft, true)
 			buttons:SetValue(window.ControlStyle, true)
-			minimize:SetValue(window.MinimizeAnimation, true)
 			transparent:SetValue(UbunLuaU.Transparent, true)
 			transparency:SetVisible(UbunLuaU.Transparent)
 			transparency:SetValue(Percent(UbunLuaU.Transparency), true)
