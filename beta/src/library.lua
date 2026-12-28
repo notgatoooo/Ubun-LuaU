@@ -40,6 +40,150 @@ type ConfigCallback = (success: boolean, message: string?) -> ()
 
 local beta = true
 
+local Anon = { Enabled = false }
+do
+	local NAME, IMAGE = "Unknown", "rbxthumb://type=Asset&id=12398232638&w=150&h=150"
+	local targets, rules, idPattern = {}, {}, nil
+
+	local function compile(name)
+		local body = string.gsub(name, "%W", "%%%0")
+		body = string.gsub(body, "%a", function(letter)
+			return "[" .. string.lower(letter) .. string.upper(letter) .. "]"
+		end)
+		if string.find(name, "^[%w_]") then
+			body = "%f[%w_]" .. body
+		end
+		if string.find(name, "[%w_]$") then
+			body ..= "%f[^%w_]"
+		end
+		return { Find = string.lower(name), Pattern = body }
+	end
+
+	function Anon.Mask(text)
+		local lowered = string.lower(text)
+		for _, rule in rules do
+			if string.find(lowered, rule.Find, 1, true) then
+				text = string.gsub(text, rule.Pattern, NAME)
+			end
+		end
+		return text
+	end
+
+	local function maskSegment(segment)
+		return ">" .. Anon.Mask(segment)
+	end
+
+	local function render(instance, property, value)
+		if property == "Image" then
+			local lowered = string.lower(value)
+			return if string.find(lowered, "avatar", 1, true) and string.find(lowered, idPattern) then IMAGE else value
+		end
+		if property == "Text" and instance.RichText then
+			return string.sub((string.gsub(">" .. value, ">([^<]*)", maskSegment)), 2)
+		end
+		return Anon.Mask(value)
+	end
+
+	local function apply(instance, property, record)
+		local value = instance[property]
+		if value == record.Shown then
+			return
+		end
+		record.Real = value
+		if property == "Text" and instance:IsA("TextBox") and instance:IsFocused() then
+			record.Shown = nil
+			return
+		end
+		record.Shown = render(instance, property, value)
+		if record.Shown ~= value then
+			instance[property] = record.Shown
+		end
+	end
+
+	local function hook(instance, property, record)
+		local function update()
+			if record.Connections then
+				apply(instance, property, record)
+			end
+		end
+		record.Connections = { instance:GetPropertyChangedSignal(property):Connect(update) }
+		if property == "Text" and instance:IsA("TextBox") then
+			table.insert(record.Connections, instance.Focused:Connect(function()
+				if record.Shown and not instance.ClearTextOnFocus then
+					record.Shown = nil
+					instance.Text = record.Real
+				end
+			end))
+			table.insert(record.Connections, instance.FocusLost:Connect(function()
+				task.defer(update)
+			end))
+		end
+		update()
+	end
+
+	local function unhook(instance, property, record)
+		for _, connection in record.Connections do
+			connection:Disconnect()
+		end
+		if record.Shown and instance[property] == record.Shown then
+			instance[property] = record.Real
+		end
+		record.Connections, record.Real, record.Shown = nil, nil, nil
+	end
+
+	function Anon.Watch(instance)
+		local records
+		if instance:IsA("ImageLabel") or instance:IsA("ImageButton") then
+			records = { Image = {} }
+		elseif instance:IsA("TextBox") then
+			records = { Text = {}, PlaceholderText = {} }
+		elseif instance:IsA("TextLabel") or instance:IsA("TextButton") then
+			records = { Text = {} }
+		else
+			return
+		end
+		targets[instance] = records
+		instance.Destroying:Once(function()
+			targets[instance] = nil
+		end)
+		if Anon.Enabled then
+			for property, record in records do
+				hook(instance, property, record)
+			end
+		end
+	end
+
+	function Anon.IsMask(instance, text)
+		local records = targets[instance]
+		local record = records and records.Text
+		return record ~= nil and record.Shown == text and record.Real ~= text
+	end
+
+	function Anon.Set(state, player)
+		if state == Anon.Enabled then
+			return
+		end
+		Anon.Enabled = state
+		if state then
+			local name, display = player.Name, player.DisplayName
+			idPattern = "id=" .. player.UserId .. "%f[%D]"
+			rules = { compile(name) }
+			if display ~= "" and display ~= name then
+				table.insert(rules, if #display > #name then 1 else 2, compile(display))
+			end
+		end
+		for instance, records in targets do
+			for property, record in records do
+				if state then
+					hook(instance, property, record)
+				else
+					unhook(instance, property, record)
+				end
+			end
+		end
+	end
+end
+
 local CConsole = (function()
 	local CoreGui = game:GetService("CoreGui")
 	local RunService = game:GetService("RunService")
@@ -128,6 +272,7 @@ local CConsole = (function()
 		Item.TextYAlignment = Enum.TextYAlignment.Top
 		Item.Position = offset2(X, 0)
 		Item.Text = Text
+		Anon.Watch(Item)
 		Item.Parent = Parent
 		return Item
 	end
@@ -1168,6 +1313,9 @@ do
 				entry.Base, entry.Applied = box, box
 				Hide.Fit(instance, entry)
 			end
+		end
+		if Gui2D[className] then
+			Anon.Watch(instance)
 		end
 		Hide.Tags[instance] = props.Name
 		instance.Name = Hide.RandomName()
@@ -5184,7 +5332,8 @@ do
 		query = lower(query or "")
 		local count = 0
 		for _, row in ipairs(self.Rows) do
-			local visible = query == "" or string.find(row.Key, query, 1, true) ~= nil
+			local key = if Anon.Enabled then lower(Anon.Mask(row.Key)) else row.Key
+			local visible = query == "" or string.find(key, query, 1, true) ~= nil
 			row.Button.Visible = visible
 			if visible then
 				count += 1
@@ -5545,7 +5694,7 @@ function Container:AddInput(a, b)
 			placeCounter()
 			element._counter.Text = (utf8.len(box.Text) or #box.Text) .. "/" .. element.MaxLength
 		end
-		if element._setting then
+		if element._setting or Anon.IsMask(box, box.Text) then
 			return
 		end
 		local text = box.Text
@@ -8690,7 +8839,7 @@ do
 			Transparent = self.Transparent, Transparency = self.Transparency,
 			Animations = self.Animations, AnimationSpeed = self.AnimationSpeed,
 			NotificationPosition = self.NotificationPosition or "Top", ControlStyle = window.ControlStyle,
-			RightToLeft = self.RightToLeft, ToggleKey = window.ToggleKey,
+			RightToLeft = self.RightToLeft, ToggleKey = window.ToggleKey, Anonymous = Anon.Enabled,
 		}
 		window:Show()
 		return window
@@ -9051,6 +9200,7 @@ function Window:ResetSettings()
 	self:SetControlStyle(defaults.ControlStyle)
 	UbunLuaU:SetRightToLeft(defaults.RightToLeft)
 	self:SetToggleKey(defaults.ToggleKey)
+	UbunLuaU:SetAnonymous(defaults.Anonymous)
 	SettingsChanged()
 	return self
 end
@@ -9957,6 +10107,11 @@ function UbunLuaU:SetTransparency(value: number)
 	SettingsChanged()
 end
 
+function UbunLuaU:SetAnonymous(enabled: boolean)
+	Anon.Set(enabled == true, LocalPlayer)
+	SettingsChanged()
+end
+
 function UbunLuaU:SetAnimations(enabled: boolean)
 	self.Animations = enabled ~= false
 	SettingsChanged()
@@ -10090,6 +10245,7 @@ function UbunLuaU:Destroy()
 		Hide.Root, Hide.Leaf = nil, nil
 	end
 	Peers.Leave()
+	Anon.Set(false)
 	CConsole.destroy()
 	Tooltip.Group, Tooltip.Scale, Tooltip.Label = nil, nil, nil
 	Notices.Holder, Notices.Scale, Notices.List = nil, nil, nil
@@ -10850,6 +11006,14 @@ do
 		end)
 
 		local behaviour = tab:AddSection("Behaviour")
+		local anonymize = behaviour:AddToggle("UbunLuaUAnonymize", {
+			Title = "Anonymize Information",
+			Description = "Hides your name and avatar.",
+			Default = Anon.Enabled,
+			Callback = function(on)
+				UbunLuaU:SetAnonymous(on)
+			end,
+		})
 		local animations = behaviour:AddToggle("UbunLuaUAnimations", {
 			Title = "Animations",
 			Default = UbunLuaU.Animations,
@@ -11131,6 +11295,7 @@ do
 			roundness:SetValue(Percent(Roundness), true)
 			scale:SetValue(Percent(window.UserScale), true)
 			textSize:SetValue(Percent(TextScale), true)
+			anonymize:SetValue(Anon.Enabled, true)
 			animations:SetValue(UbunLuaU.Animations, true)
 			speed:SetVisible(UbunLuaU.Animations)
 			speed:SetValue(Percent(UbunLuaU.AnimationSpeed), true)
