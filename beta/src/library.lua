@@ -3670,46 +3670,191 @@ function Element:_Quiet()
 	end
 end
 
-function Element:Lock(reason)
-	self.Locked = true
-	if not self._lock then
-		self._lock = Create("TextButton", {
-			Name = "Lock",
-			Size = fromScale(1, 1),
-			BackgroundTransparency = 1,
-			ZIndex = 20,
-			Parent = self.Frame,
-		})
-		Bind(self._lock, { BackgroundColor3 = "Background" })
-		self._lockCorner = Corner(self._lock, (self.Boxed or self.Container.Owner) and 8 or 12)
-		if self._edgeTop then
-			Element._Edges(self._lockCorner, self._edgeTop, self._edgeBottom)
-		end
-		self._lockLabel = Text(self._lock, "", 12, "Medium", "SubText", {
-			AnchorPoint = vector2(1, 0.5),
-			Position = udim2(1, -14, 0.5, 0),
-			Size = udim2(0.6, 0, 0, 16),
-			TextXAlignment = XALIGN.Right,
-			TextTransparency = 1,
-			ZIndex = 21,
-		})
+function Element:_Interrupt()
+	if (self.Dragging or self._dragging) and ActiveDrag then
+		EndDrag()
 	end
+	if self._StopPointer then
+		self:_StopPointer()
+	end
+	if KeyListenerOwner == self then
+		KeyListener, KeyListenerOwner = nil, nil
+		self.Listening = false
+		self:_Render()
+	end
+	local box = UserInputService:GetFocusedTextBox()
+	if box and box:IsDescendantOf(self.Frame) then
+		box:ReleaseFocus(false)
+	end
+	if self.Opened and self.SetOpen then
+		self:SetOpen(false)
+	end
+	if self.Expanded and self.SetExpanded then
+		self:SetExpanded(false)
+	end
+end
+
+function Element:_FadeLock(shown, duration)
+	for _, fade in ipairs(self._lockFades) do
+		Tween(fade[1], { [fade[2]] = shown and fade[3] or 1 }, duration)
+	end
+end
+
+function Element:_FitLock()
+	local width = self._lock.AbsoluteSize.X / max(self.Window:GetScale(), 0.01)
+	if width <= 0 then
+		return
+	end
+	self._lockLabel.Visible = width >= 150
+	self._lockLimit.MaxSize = vector2(max(floor(width * 0.55) - 42, 40), math.huge)
+end
+
+function Element:_BuildLock()
+	local radius = (self.Boxed or self.Container.Owner) and 8 or 12
+	local cover = Create("TextButton", {
+		Name = "Lock",
+		Size = fromScale(1, 1),
+		BackgroundTransparency = 1,
+		ZIndex = 20,
+		Visible = false,
+		Parent = self.Frame,
+	})
+	Bind(cover, { BackgroundColor3 = "Background" })
+	self._lockCorner = Corner(cover, radius)
+	if self._edgeTop then
+		Element._Edges(self._lockCorner, self._edgeTop, self._edgeBottom)
+	end
+
+	local rest = udim2(1, -12, 0.5, 0)
+	local pill = Create("Frame", {
+		Name = "Badge",
+		AnchorPoint = vector2(1, 0.5),
+		Position = rest,
+		Size = fromOffset(0, 28),
+		AutomaticSize = AUTO.X,
+		BackgroundTransparency = 1,
+		Parent = cover,
+	})
+	Bind(pill, { BackgroundColor3 = "Notification" })
+	Corner(pill, PILL)
+	local outline = Stroke(pill, "Warning")
+	outline.Transparency = 1
+	Padding(pill, 0, 12, 0, 11)
+	List(pill, 8, Enum.FillDirection.Horizontal, nil, Enum.VerticalAlignment.Center)
+
+	local padlock = Create("Frame", {
+		Name = "Padlock",
+		Size = fromOffset(12, 15),
+		BackgroundTransparency = 1,
+		LayoutOrder = 1,
+		Parent = pill,
+	})
+	MirrorSkip[padlock] = "children"
+	local shackle = Create("Frame", {
+		Name = "Shackle",
+		Position = fromOffset(3, 2),
+		Size = fromOffset(6, 9),
+		BackgroundTransparency = 1,
+		Parent = padlock,
+	})
+	Corner(shackle, PILL)
+	local loop = Stroke(shackle, "Warning")
+	loop.Thickness = 2
+	loop.Transparency = 1
+	local body = Create("Frame", {
+		Name = "Body",
+		Position = fromOffset(0, 7),
+		Size = fromOffset(12, 8),
+		BackgroundTransparency = 1,
+		ZIndex = 2,
+		Parent = padlock,
+	})
+	Bind(body, { BackgroundColor3 = "Warning" })
+	Corner(body, 2)
+
+	local label = Text(pill, "", 12, "Medium", "Text", {
+		Size = fromOffset(0, 28),
+		AutomaticSize = AUTO.X,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		TextTransparency = 1,
+		LayoutOrder = 2,
+	})
+
+	self._lock, self._lockLabel = cover, label
+	self._lockLimit = Create("UISizeConstraint", { Parent = label })
+	self._lockFades = {
+		{ cover, "BackgroundTransparency", 0.45 },
+		{ pill, "BackgroundTransparency", 0 },
+		{ outline, "Transparency", 0.3 },
+		{ loop, "Transparency", 0 },
+		{ body, "BackgroundTransparency", 0 },
+		{ label, "TextTransparency", 0 },
+	}
+	Adopt(cover)
+
+	cover:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+		self:_FitLock()
+	end)
+	Hover(cover, function()
+		Tween(outline, { Transparency = 0 }, 0.15)
+	end, function()
+		if self.Locked then
+			Tween(outline, { Transparency = 0.3 }, 0.2)
+		end
+	end)
+	local taps = 0
+	cover.Activated:Connect(function()
+		if not self.Locked then
+			return
+		end
+		taps += 1
+		local tap = taps
+		for step, offset in ipairs({ -18, -8, -15, -12 }) do
+			delay((step - 1) * 0.06, function()
+				if tap == taps and pill.Parent then
+					Tween(pill, { Position = step == 4 and rest or udim2(1, offset, 0.5, 0) }, 0.06)
+				end
+			end)
+		end
+		local origin = pill.AbsolutePosition
+		local token = ShowTooltip(self._lockReason, vector2(origin.X, origin.Y))
+		if token then
+			delay(2, function()
+				HideTooltip(token)
+			end)
+		end
+	end)
+end
+
+function Element:Lock(reason)
+	if self._destroyed then
+		return self
+	end
+	self:_Interrupt()
+	self.Locked = true
+	self.Pressed = false
+	Refresh(self.Frame, 0.2)
+	if not self._lock then
+		self:_BuildLock()
+	end
+	self._lockReason = tostring(reason or "Locked")
+	self._lockLabel.Text = self._lockReason
 	self._lock.Visible = true
-	self._lockLabel.Text = "🔒  " .. tostring(reason or "Locked")
-	Tween(self._lock, { BackgroundTransparency = 0.3 }, 0.2)
-	Tween(self._lockLabel, { TextTransparency = 0 }, 0.2)
+	self:_FitLock()
+	self:_FadeLock(true, 0.2)
 	return self
 end
 
 function Element:Unlock()
+	if self._destroyed then
+		return self
+	end
 	self.Locked = false
 	if self._lock then
-		local cover = self._lock
-		Tween(self._lockLabel, { TextTransparency = 1 }, 0.15)
-		local _, time = Tween(cover, { BackgroundTransparency = 1 }, 0.2)
-		delay(time, function()
+		self:_FadeLock(false, 0.15)
+		delay(0.15 / max(UbunLuaU.AnimationSpeed, 0.05), function()
 			if not self.Locked then
-				cover.Visible = false
+				self._lock.Visible = false
 			end
 		end)
 	end
@@ -3730,6 +3875,11 @@ function Element:_Release()
 end
 
 function Element:Destroy()
+	if self._destroyed then
+		return
+	end
+	self:_Interrupt()
+	self._destroyed = true
 	self:_Release()
 	HideTooltip()
 	if self.Flag and UbunLuaU.Options[self.Flag] == self then
@@ -6428,6 +6578,7 @@ do
 		end
 
 		BeginDrag(input, move, function()
+			self.Dragging = false
 			SetScrolling(self, true)
 			if target ~= self.Value then
 				self:SetValue(target)
@@ -6444,6 +6595,7 @@ do
 				Duration = 2,
 			})
 		end)
+		self.Dragging = true
 		SetScrolling(self, false)
 	end
 
@@ -6708,7 +6860,7 @@ function Container:AddStepper(a, b)
 			local id = held.Id
 			element:Increment(direction)
 			delay(0.4, function()
-				while held.Down and held.Id == id and element.Frame.Parent do
+				while held.Down and held.Id == id and not element.Locked and element.Frame.Parent do
 					if not element:Increment(direction) then
 						break
 					end
@@ -9657,9 +9809,12 @@ function Window:Destroy()
 	end
 	self.Destroyed = true
 	self.Visible = false
+	HideTooltip()
 	self:_CancelFade()
 	for element in self._elements do
 		Keybinds[element] = nil
+		element:_Interrupt()
+		element._destroyed = true
 		element:_Release()
 		if element.Flag and UbunLuaU.Options[element.Flag] == element then
 			UbunLuaU.Options[element.Flag] = nil
