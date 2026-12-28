@@ -897,8 +897,35 @@ local WHITE, BLACK = Color3.new(1, 1, 1), Color3.new(0, 0, 0)
 local TOPBAR, TAB_HEIGHT, TAB_GAP = 46, 34, 3
 
 local Theme, ThemeBase = {}, nil
-local ThemeRegistry, AlphaRegistry, ThemeListeners = {}, {}, {}
-local Fonts, FontRegistry, FontListeners, CornerRegistry, Surfaces = {}, {}, {}, {}, {}
+local Keep
+do
+	local watched = {}
+	local function claim(map, instance, value)
+		if value == nil then
+			return
+		end
+		local owners = watched[instance]
+		if not owners then
+			owners = {}
+			watched[instance] = owners
+			instance.Destroying:Once(function()
+				watched[instance] = nil
+				for _, owner in owners do
+					rawset(owner, instance, nil)
+				end
+			end)
+		end
+		insert(owners, map)
+		rawset(map, instance, value)
+	end
+	local meta = { __newindex = claim }
+	function Keep()
+		return setmetatable({}, meta)
+	end
+end
+
+local ThemeRegistry, AlphaRegistry, ThemeListeners = Keep(), Keep(), {}
+local Fonts, FontRegistry, FontListeners, CornerRegistry, Surfaces = {}, Keep(), {}, Keep(), {}
 local Connections = {}
 local TextScale, Roundness = 1, 1
 local PreferredTransparency, ReducedMotion = 1, false
@@ -1060,26 +1087,7 @@ local Hide = {
 	Leaf = nil,
 }
 
-function Hide.Keep()
-	local held = {}
-	return setmetatable({}, {
-		__newindex = function(map, instance, value)
-			if value == nil then
-				return
-			end
-			if not held[instance] then
-				held[instance] = true
-				instance.Destroying:Once(function()
-					held[instance] = nil
-					rawset(map, instance, nil)
-				end)
-			end
-			rawset(map, instance, value)
-		end,
-	})
-end
-
-Hide.Tags = Hide.Keep()
+Hide.Tags = Keep()
 
 function Hide.RandomName()
 	local length = Hide.Rng:NextInteger(8, 18)
@@ -1169,7 +1177,7 @@ do
 end
 
 Hide.Assets = {}
-Hide.Scrolls = Hide.Keep()
+Hide.Scrolls = Keep()
 Hide.IconData = {
 	Menu = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAABqElEQVR42u2aPU7EMBCFPy8BWpBo6JBWNFAgAQ0SLeIC3ISCM1BwEw6wBQeAAiQKaNBKFFBDy8/GFInFCuJsst3Yb6rVWi7mm+eJ5yXOe0/OMSDzEAABEAABEAAByDiKGesukTz9PABc20ZjEc2l6EBttf7tDFbdAe99FRASXQcugU3jAMbACfDadByKSGOcAFvAQQLyXwO2gRdgoc7tt9oN02Co9DJwCuwBpUEFlMAicAecA59NCnC5j8NFh3XrhBzwHV2UIaKrsAAIgAAIgAAIgAAIgGaBGCDrtpivJ8PeAFzbRoMDUS9LLGzYBTaM+gG+VvAYuI9BiDlCJbAP3CTQJybAIXBNgyM0iFQ/FS/grx/gu/oBQS47wND4EXimssVcHwCtjSOHJjhNMNvHIAk9BnUTFAABEAABEAABEAABEICeV2G9Hs9RAWH6WwLOqGyxL4PHJUyzt8AF8DH1f6sCgm10DIwSKfQRcEWDJVZERmAHPFB5gkNsfyb3BDwScbln9QAHrBgH8NaaoCyx2QRTiLk+liYhBegmKAACIAACIAACIAD/4gfXeHFpr5vEOwAAAABJRU5ErkJggg==",
 	Maximize = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAADKElEQVR42u2bPW/TQBjHf2e7SUcGBkZUxB7RSmVgQ/Qb8A1AKgtDUIv4CCDBwggjn4KZoQwgmFigwMbAwEhJ7GPwc/SIEseOnei5S046WXGSi///5+Wel4ux1rLOI2HNx4aAdScgC0BApuUaFihCJMBUPfgCa9mQCHAPfA24LESYBSSfAKfAh1kkZErVvgD2gLcd+KkxcB14562t2gkaTziLBCkFkMv8I+vsTKytWgNyedATYBe4UtMEMuAXcATcEsmnQuIoNCdoBfBHmXXHHeCGkJh5ZJoQ4wDnxNKKmQHb8vlj4IW8ToHXdUxIexxQ1Hj+38AQeCw23wPuAp+Bg5gjwUzsfAg89cAfAy+BizFEgk3BPwCeiWDzWHOBeeD7TSLIJDLwWV3Jh0hAHfDjpsFTEhn4KOsBSwMfAgFLBa+dgKWD1xwHdAHeeg7RhkRAV5Lf8pKgrdk0WatpJnId2nKcyXUo97MGa+xaawv5/mDivX9TE/hUroctwLtp5Lpnrd2fuPffNEo6Q65e1wd+ABfkfhuH59cAZxZFtewCLvcfAa+Ar8C9lt7eryfMlLJR2hvsA2dMKWJ2rnoKCXDqmjZNbGIJhFw9MF/Fj2mNBFemlpvu8Ipte20JSD3bXjsCXIGyv0rb7oqAtCVJmezjh8An4Lmsp8b3VMUBtULJBlkdlL27SxLkGA0akcwBv0/Zpm5qv9NSWoBHAj5VYw4V6eRAsrFCUsup6eSUmc1JaRNNKXhSsV1d9V7v1NzK6hQzCk1OsKoiNPLUdKSlhrdKAvy+uokRfFdxQLDguyAgaPBtCQgefBsCogC/CAEmJvCLEJDGBL4pAYmEsdGAb0JAKhHcUUzgmxDwk/IQ4pOYwM+LBN0YSxZ3IKFxD3go4Lc5P5I6M9/SFv83JcAIeHf4+D7lOTwoDynW3T1saAT4/fWxfPYN8B24Tb3+fAJ8oTzvq5KEKgJcfz3nvEtzk/IkdpORUx5gPmFF3Z62BDgpnYqUe23Lbp626OvDzagJOnUdSDGkzV9WvgHvtZpA3aIoHWhBkE5w6X9b074Nqn1wTRWhDQEbAgIefwE/lF1mBlXUYwAAAABJRU5ErkJggg==",
@@ -1265,8 +1273,8 @@ function Hide.Attach(page, parent)
 	end
 end
 
-local Mirrored = Hide.Keep()
-local MirrorSkip = Hide.Keep()
+local Mirrored = Keep()
+local MirrorSkip = Keep()
 
 local function MirrorValue(key, value)
 	if key == "Position" then
@@ -1279,7 +1287,7 @@ local function MirrorValue(key, value)
 	return value
 end
 
-local Running = Hide.Keep()
+local Running = Keep()
 local TweenInfos = {}
 local CUBIC, OUT = Enum.EasingStyle.Cubic, Enum.EasingDirection.Out
 
@@ -4175,6 +4183,7 @@ function Toggle:AddSubOptions()
 		AutomaticSize = self.Value and AUTO.Y or AUTO.None,
 		ClipsDescendants = true,
 		LayoutOrder = 2,
+		Visible = self.Value,
 		Parent = self.Stack,
 	})
 	local inner = Create("Frame", { Name = "Inner", BackgroundTransparency = 1, Size = udim2(1, 0, 0, 0), AutomaticSize = AUTO.Y, Parent = body })
@@ -4202,6 +4211,9 @@ function Toggle:_ShowSubOptions()
 	end
 	self._subToken += 1
 	local token, open = self._subToken, self.Value
+	if open then
+		body.Visible = true
+	end
 	local height = floor(self._subInner.AbsoluteSize.Y / self.Window:GetScale() + 0.5)
 	body.AutomaticSize = AUTO.None
 	if open then
@@ -4215,7 +4227,12 @@ function Toggle:_ShowSubOptions()
 		end)
 	else
 		body.Size = udim2(1, 0, 0, height)
-		Tween(body, { Size = udim2(1, 0, 0, 0) }, 0.3)
+		local _, time = Tween(body, { Size = udim2(1, 0, 0, 0) }, 0.3)
+		delay(time, function()
+			if token == self._subToken and not self.Value then
+				body.Visible = false
+			end
+		end)
 	end
 end
 
@@ -4571,6 +4588,7 @@ do
 			Size = udim2(1, 0, 0, 0),
 			ClipsDescendants = true,
 			LayoutOrder = 2,
+			Visible = false,
 			Parent = element.Stack,
 		})
 		local inner = Create("Frame", { Name = "Inner", BackgroundTransparency = 1, Size = fromScale(1, 1), Parent = body })
@@ -4775,6 +4793,14 @@ do
 			row.Button:Destroy()
 		end
 		clear(self.Rows)
+		self._stale = not self.Opened
+		if self._stale then
+			local count = #self.Values
+			self._count = count
+			self._empty.Visible = count == 0
+			self._list.Visible = count > 0
+			return
+		end
 		for index, value in ipairs(self.Values) do
 			local row = { Value = value, Hovered = false }
 			local button = Create("TextButton", {
@@ -4895,7 +4921,8 @@ do
 		local count = self._count or #self.Rows
 		local listHeight = count > 0 and min(count * 30 + (count - 1) * 2, self.MaxHeight) or 30
 		self._list.Size = udim2(1, 0, 0, listHeight)
-		Tween(self._body, { Size = udim2(1, 0, 0, self.Opened and (self._top + listHeight + 14) or 0) }, time or 0.35)
+		local _, duration = Tween(self._body, { Size = udim2(1, 0, 0, self.Opened and (self._top + listHeight + 14) or 0) }, time or 0.35)
+		return duration
 	end
 
 	function Dropdown:SetOpen(state)
@@ -4903,9 +4930,23 @@ do
 		if not self.Opened and self._search and self._search.Text ~= "" then
 			self._search.Text = ""
 		end
-		self:_Resize()
+		self._foldToken = (self._foldToken or 0) + 1
+		local token = self._foldToken
+		if self.Opened then
+			self._body.Visible = true
+			if self._stale then
+				self:_Build()
+			end
+		end
+		local time = self:_Resize()
 		if self.Opened then
 			self:_ScrollToSelection()
+		else
+			delay(time, function()
+				if token == self._foldToken then
+					self._body.Visible = false
+				end
+			end)
 		end
 		Tween(self._chevron, { Rotation = self.Opened and 180 or 0 }, 0.3)
 		return self
@@ -5618,6 +5659,7 @@ do
 			Size = udim2(1, 0, 0, 0),
 			ClipsDescendants = true,
 			LayoutOrder = 2,
+			Visible = false,
 			Parent = element.Stack,
 		})
 		local inner = Create("Frame", { Name = "Inner", BackgroundTransparency = 1, Size = fromScale(1, 1), Parent = body })
@@ -5852,9 +5894,13 @@ do
 
 	function ColorPicker:_Render()
 		local ui = self._ui
-		self._hexLabel.Text = "#" .. string.upper(self.Value:ToHex())
+		local hex = "#" .. string.upper(self.Value:ToHex())
+		self._hexLabel.Text = hex
 		ui.Swatch.BackgroundColor3 = self.Value
 		ui.Swatch.BackgroundTransparency = self.Transparency or 0
+		if not self.Opened then
+			return
+		end
 		ui.SV.BackgroundColor3 = HSV(self.Hue, 1, 1)
 		ui.SVCursor.Position = fromScale(self.Sat, 1 - self.Vib)
 		ui.SVCursor.BackgroundColor3 = self.Value
@@ -5864,7 +5910,7 @@ do
 			ui.AlphaCursor.Position = fromScale(self.Transparency or 0, 0.5)
 		end
 		if not ui.Hex:IsFocused() then
-			ui.Hex.Text = "#" .. string.upper(self.Value:ToHex())
+			ui.Hex.Text = hex
 		end
 		if not ui.RGB:IsFocused() then
 			local v = self.Value
@@ -5949,7 +5995,20 @@ do
 
 	function ColorPicker:SetOpen(state)
 		self.Opened = state and true or false
-		Tween(self._body, { Size = udim2(1, 0, 0, self.Opened and self._height or 0) }, 0.35)
+		self._foldToken = (self._foldToken or 0) + 1
+		local token = self._foldToken
+		if self.Opened then
+			self._body.Visible = true
+			self:_Render()
+		end
+		local _, time = Tween(self._body, { Size = udim2(1, 0, 0, self.Opened and self._height or 0) }, 0.35)
+		if not self.Opened then
+			delay(time, function()
+				if token == self._foldToken then
+					self._body.Visible = false
+				end
+			end)
+		end
 		Refresh(self._swatchStroke, 0.2)
 		return self
 	end
@@ -7348,6 +7407,7 @@ function Tab:AddSection(title, opts)
 		BackgroundTransparency = 1,
 		Size = udim2(1, 0, 0, 0),
 		AutomaticSize = AUTO.Y,
+		Visible = section.Opened,
 		Parent = content,
 	})
 	section.Frame, section.Content, section.Inner = frame, content, inner
@@ -7478,8 +7538,11 @@ function Section:SetOpened(state)
 	self.Opened = state
 	self._token += 1
 	local token = self._token
-	local content = self.Content
-	local height = floor(self.Inner.AbsoluteSize.Y / self.Window:GetScale() + 0.5) + 2
+	local content, inner = self.Content, self.Inner
+	if state then
+		inner.Visible = true
+	end
+	local height = floor(inner.AbsoluteSize.Y / self.Window:GetScale() + 0.5) + 2
 	content.AutomaticSize = AUTO.None
 	if state then
 		content.Size = udim2(1, 0, 0, 0)
@@ -7492,7 +7555,12 @@ function Section:SetOpened(state)
 		end)
 	else
 		content.Size = udim2(1, 0, 0, height)
-		Tween(content, { Size = udim2(1, 0, 0, 0) }, 0.3)
+		local _, time = Tween(content, { Size = udim2(1, 0, 0, 0) }, 0.3)
+		delay(time, function()
+			if token == self._token and not self.Opened then
+				inner.Visible = false
+			end
+		end)
 	end
 	if self._chevron then
 		Tween(self._chevron, { Rotation = state and 0 or -90 }, 0.3)
