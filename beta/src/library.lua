@@ -2686,7 +2686,7 @@ do
 end
 
 local Gui
-local Notices = { Count = 0, Gap = 8, Lead = 0.12 }
+local Notices = { Count = 0, Gap = 8, Height = 0, Items = {} }
 
 local NotifyTop, PlaceNotifications, ExternalScale, SyncNotifyScale, EnsureGui
 
@@ -2957,6 +2957,25 @@ do
 		return 10
 	end
 
+	function Notices.Restack()
+		local top = NotifyTop()
+		local edge = top and 0 or 1
+		local offset = 0
+		for index = #Notices.Items, 1, -1 do
+			local item = Notices.Items[index]
+			local target = udim2(0, 0, edge, top and offset or -offset)
+			item.Wrap.AnchorPoint = vector2(0, edge)
+			item.Wrap.Size = udim2(1, 0, 0, item.Height)
+			if item.Target ~= target then
+				local fresh = item.Target == nil
+				item.Target = target
+				Tween(item.Wrap, { Position = target }, fresh and 0 or 0.35)
+			end
+			offset += item.Height + Notices.Gap
+		end
+		Notices.Height = max(offset - Notices.Gap, 0)
+	end
+
 	function PlaceNotifications()
 		if not Notices.Holder then
 			return
@@ -2964,8 +2983,7 @@ do
 		local spot = Notices.Spot()
 		local x, y = Notices.Spots[spot][1], Notices.Spots[spot][2]
 		local top = y == 0
-		local gap = Notices.Gap * (Notices.Scale and Notices.Scale.Scale or 1)
-		local height = max(Notices.List.AbsoluteContentSize.Y - gap, 0)
+		local height = Notices.Height * (Notices.Scale and Notices.Scale.Scale or 1)
 		local offset = NotifyOffset()
 
 		if top and x ~= 0.5 then
@@ -2979,20 +2997,8 @@ do
 			Notices.Target = target
 			Set(Notices.Holder, { AnchorPoint = vector2(x, y) })
 			Tween(Notices.Holder, { Position = target }, first and 0 or 0.3)
-			for _, child in ipairs(Notices.Holder:GetChildren()) do
-				if child:IsA("Frame") then
-					child.LayoutOrder = top and -abs(child.LayoutOrder) or abs(child.LayoutOrder)
-					local fader = child:FindFirstChild("Fader")
-					if fader then
-						local edge = top and 0 or 1
-						fader.AnchorPoint = vector2(0, edge)
-						fader.Position = udim2(0, fader.Position.X.Offset, edge, fader.Position.Y.Offset)
-					end
-				end
-			end
+			Notices.Restack()
 		end
-		Notices.List.VerticalAlignment = top and Enum.VerticalAlignment.Top or Enum.VerticalAlignment.Bottom
-		Notices.List.HorizontalAlignment = Enum.HorizontalAlignment[x == 0 and "Left" or x == 1 and "Right" or "Center"]
 		Peers.Report(spot, height, height > 0 and below + height + 8 or (top and offset or 0))
 	end
 
@@ -3014,6 +3020,7 @@ do
 			scale = min(scale, (width - 20) / 360)
 		end
 		Notices.Scale.Scale = max(scale, 0.3)
+		PlaceNotifications()
 	end
 
 	function EnsureGui()
@@ -3057,9 +3064,9 @@ do
 		})
 		MirrorSkip[Notices.Holder] = "self"
 		Notices.Scale = Create("UIScale", { Parent = Notices.Holder })
-		Notices.List = List(Notices.Holder, 0)
 		Notices.Target = nil
-		Connect(Notices.List:GetPropertyChangedSignal("AbsoluteContentSize"), PlaceNotifications)
+		Notices.Height = 0
+		clear(Notices.Items)
 		Connect(UserInputService.InputBegan, function(input)
 			if input.UserInputType == INPUT.MouseButton1 or input.UserInputType == INPUT.Touch then
 				Peers.Press(vector2(input.Position.X, input.Position.Y))
@@ -3190,23 +3197,20 @@ function UbunLuaU:Notify(config: (NotifyConfig | string)?)
 	end
 
 	local spot = Notices.Spots[Notices.Spot()]
-	local hiddenX = spot[1] == 0.5 and 0 or (spot[1] == 0 and -36 or 36)
-	local hiddenY = spot[1] == 0.5 and (spot[2] == 0 and -14 or 14) or 0
-	local startEdge = NotifyTop() and 0 or 1
-
+	local side = spot[1] == 0.5 and 0 or (spot[1] == 0 and -1 or 1)
+	local hidden = side == 0 and fromOffset(0, spot[2] == 0 and -14 or 14) or fromOffset(side * 36, 0)
 	local wrap = Create("Frame", {
 		Name = "Notification",
 		BackgroundTransparency = 1,
 		Size = udim2(1, 0, 0, 0),
-		LayoutOrder = NotifyTop() and -Notices.Count or Notices.Count,
 		Parent = Notices.Holder,
 	})
+	MirrorSkip[wrap] = "self"
 	local fader = Create("CanvasGroup", {
 		Name = "Fader",
 		BackgroundTransparency = 1,
 		GroupTransparency = 1,
-		AnchorPoint = vector2(0, startEdge),
-		Position = udim2(0, hiddenX, startEdge, hiddenY),
+		Position = hidden,
 		Size = udim2(1, 0, 0, 0),
 		AutomaticSize = AUTO.Y,
 		Parent = wrap,
@@ -3365,11 +3369,9 @@ function UbunLuaU:Notify(config: (NotifyConfig | string)?)
 		return max(Notices.Scale.Scale, 0.01)
 	end
 	local function measure()
-		return fader.AbsoluteSize.Y / scale() + Notices.Gap
+		return fader.AbsoluteSize.Y / scale()
 	end
-	local function place(x, y)
-		return udim2(0, x, fader.AnchorPoint.Y, y)
-	end
+	local item = { Wrap = wrap, Height = 0 }
 
 	local timer = { Left = duration, Token = 0 }
 	local hovered, held = false, false
@@ -3406,16 +3408,19 @@ function UbunLuaU:Notify(config: (NotifyConfig | string)?)
 		end
 		self.Closed = true
 		timer.Token += 1
-		local target = place(hiddenX, hiddenY)
+		local target = hidden
 		if direction then
-			target = place(direction * (fader.AbsoluteSize.X / scale() + 24), 0)
+			target = fromOffset(direction * (fader.AbsoluteSize.X / scale() + 24), 0)
 		end
 		local _, time = Tween(fader, { Position = target, GroupTransparency = 1 }, direction and 0.22 or 0.25)
 		delay(time, function()
-			local _, shrink = Tween(wrap, { Size = udim2(1, 0, 0, 0) }, 0.22)
-			delay(shrink, function()
-				wrap:Destroy()
-			end)
+			local index = table.find(Notices.Items, item)
+			if index then
+				remove(Notices.Items, index)
+				Notices.Restack()
+				PlaceNotifications()
+			end
+			wrap:Destroy()
 		end)
 	end
 
@@ -3447,7 +3452,7 @@ function UbunLuaU:Notify(config: (NotifyConfig | string)?)
 			if #samples > 4 then
 				remove(samples, 1)
 			end
-			fader.Position = place(dx / scale(), 0)
+			fader.Position = fromOffset(dx / scale(), 0)
 			fader.GroupTransparency = clamp(abs(dx) / width, 0, 0.85)
 		end, function()
 			held = false
@@ -3466,7 +3471,7 @@ function UbunLuaU:Notify(config: (NotifyConfig | string)?)
 			if abs(offset) > width * 0.35 or (abs(speed) > 700 and math.sign(speed) == direction) then
 				notification:Close(direction)
 			else
-				Tween(fader, { Position = place(0, 0), GroupTransparency = 0 }, 0.3)
+				Tween(fader, { Position = fromOffset(0, 0), GroupTransparency = 0 }, 0.3)
 				resume()
 			end
 		end)
@@ -3479,7 +3484,12 @@ function UbunLuaU:Notify(config: (NotifyConfig | string)?)
 	end)
 	local function resizeWrap()
 		if notification.Shown and not notification.Closed then
-			wrap.Size = udim2(1, 0, 0, measure())
+			local height = measure()
+			if abs(height - item.Height) > 0.5 then
+				item.Height = height
+				Notices.Restack()
+				PlaceNotifications()
+			end
 		end
 	end
 	fader:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
@@ -3489,33 +3499,25 @@ function UbunLuaU:Notify(config: (NotifyConfig | string)?)
 	spawn(function()
 		task.wait()
 		if notification.Closed or not wrap.Parent then
+			wrap:Destroy()
 			return
 		end
-		local lead = 0
-		for _, other in ipairs(Notices.Holder:GetChildren()) do
-			if other ~= wrap and other:IsA("Frame") then
-				if UbunLuaU.Animations then
-					lead = Notices.Lead / max(UbunLuaU.AnimationSpeed, 0.05)
-				end
-				break
-			end
-		end
 		notification.Shown = true
-		Tween(wrap, { Size = udim2(1, 0, 0, measure()) }, 0.3)
-		local function reveal()
-			if notification.Closed or not wrap.Parent then
-				return
-			end
-			if not swipe.Active then
-				Tween(fader, { Position = place(0, 0), GroupTransparency = 0 }, 0.35)
-			end
-			resume()
+		item.Height = measure()
+		insert(Notices.Items, item)
+		Notices.Restack()
+		PlaceNotifications()
+
+		local time = 0.35
+		if side ~= 0 then
+			fader.Position = fromOffset(side * (fader.AbsoluteSize.X / scale() + 24), 0)
+			time = 0.45
+		elseif #Notices.Items > 1 then
+			local distance = item.Height + Notices.Gap
+			fader.Position = fromOffset(0, NotifyTop() and -distance or distance)
 		end
-		if lead > 0 then
-			delay(lead, reveal)
-		else
-			reveal()
-		end
+		Tween(fader, { Position = fromOffset(0, 0), GroupTransparency = 0 }, time)
+		resume()
 	end)
 
 	Adopt(wrap)
@@ -4790,6 +4792,16 @@ function Container:AddSlider(a, b)
 	})
 	Corner(knob, PILL)
 	Stroke(knob, "ElementBorder")
+	local shadow
+	pcall(function()
+		shadow = Create("UIShadow", {
+			Color = Color3.new(0, 0, 0),
+			Transparency = 0.65,
+			BlurRadius = udim(0, 6),
+			Offset = fromOffset(0, 2),
+			Parent = knob,
+		})
+	end)
 	Bind(knob, { BackgroundColor3 = "Knob" })
 	local hit = Create("TextButton", {
 		Name = "Hit",
@@ -4823,6 +4835,13 @@ function Container:AddSlider(a, b)
 		if width ~= shownWidth then
 			shownWidth = width
 			Tween(knob, { Size = fromOffset(width, height) }, 0.2)
+			if shadow then
+				Tween(shadow, {
+					Transparency = moving and 0.5 or 0.65,
+					BlurRadius = udim(0, moving and 12 or 6),
+					Offset = fromOffset(0, moving and 4 or 2),
+				}, 0.2)
+			end
 		end
 		if moving == shownGrips then
 			return
@@ -10334,7 +10353,8 @@ function UbunLuaU:Destroy()
 	Anon.Set(false)
 	CConsole.destroy()
 	Tooltip.Group, Tooltip.Scale, Tooltip.Label = nil, nil, nil
-	Notices.Holder, Notices.Scale, Notices.List = nil, nil, nil
+	Notices.Holder, Notices.Scale = nil, nil
+	clear(Notices.Items)
 	clear(FontRegistry)
 	clear(CornerRegistry)
 	clear(Surfaces)
