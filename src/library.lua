@@ -1590,6 +1590,10 @@ local function Decimals(number: number): number
 	return fraction and #fraction or 0
 end
 
+function Hide.Blank(value)
+	return value == nil or string.match(tostring(value), "^%s*$") ~= nil
+end
+
 local function Args(a, b)
 	if type(a) == "table" then
 		return a
@@ -2195,6 +2199,9 @@ do
 end
 
 local function ResolveImage(icon: (string | number)?): string
+	if type(icon) == "string" and Hide.IconData[icon] then
+		return Hide.Icon(icon) or ""
+	end
 	if type(icon) == "number" or (type(icon) == "string" and icon:match("^%d+$")) then
 		return "rbxassetid://" .. icon
 	end
@@ -3248,29 +3255,31 @@ function UbunLuaU:Notify(config: (NotifyConfig | string)?)
 		Parent = card,
 	})
 	List(stack, 3)
-	Text(stack, config.Title or "Notification", 14, "Bold", "Text", {
-		Size = udim2(1, 0, 0, 18),
-		AutomaticSize = AUTO.Y,
-		TextWrapped = true,
-		LayoutOrder = 1,
-	})
-	if config.Content then
-		Text(stack, config.Content, 13, "Regular", "SubText", {
+	local function line(text, size, weight, color, order, rich)
+		local label = Text(stack, "", size, weight, color, {
 			Size = udim2(1, 0, 0, 0),
 			AutomaticSize = AUTO.Y,
 			TextWrapped = true,
-			RichText = true,
-			LayoutOrder = 2,
+			RichText = rich,
+			LayoutOrder = order,
 		})
+		local function set(value)
+			label.Text = if value == nil then "" else tostring(value)
+			label.Visible = not Hide.Blank(value)
+		end
+		set(text)
+		return function(self, value)
+			set(value)
+			return self
+		end
 	end
-	if config.SubContent then
-		Text(stack, config.SubContent, 12, "Regular", "Placeholder", {
-			Size = udim2(1, 0, 0, 0),
-			AutomaticSize = AUTO.Y,
-			TextWrapped = true,
-			LayoutOrder = 3,
-		})
+	local title = config.Title
+	if title == nil then
+		title = "Notification"
 	end
+	notification.SetTitle = line(title, 14, "Bold", "Text", 1, false)
+	notification.SetContent = line(config.Content, 13, "Regular", "SubText", 2, true)
+	notification.SetSubContent = line(config.SubContent, 12, "Regular", "Placeholder", 3, false)
 
 	if config.Buttons then
 		local actions = Create("Frame", {
@@ -3735,8 +3744,9 @@ local function Card(container, opts: ElementOptions, kind: string, clickable: bo
 		TextWrapped = true,
 		RichText = true,
 		LayoutOrder = 2,
-		Visible = (element.Description or "") ~= "",
+		Visible = not Hide.Blank(element.Description),
 	})
+	element:_SyncBlank()
 	if styled then
 		element.DescLabel.TextTransparency = 0.25
 	end
@@ -3797,17 +3807,26 @@ local function Interactive(element, onClick)
 	end)
 end
 
+function Element:_SyncBlank()
+	local noTitle, noDesc = Hide.Blank(self.Title), Hide.Blank(self.Description)
+	self.TitleLabel.Visible = not noTitle or noDesc
+	self.DescLabel.Visible = not noDesc
+	if self._onText then
+		self:_onText()
+	end
+end
+
 function Element:SetTitle(text)
-	self.Title = text
-	self.TitleLabel.Text = text
+	self.Title = if text == nil then "" else tostring(text)
+	self.TitleLabel.Text = self.Title
+	self:_SyncBlank()
 	return self
 end
 
 function Element:SetDesc(text)
 	self.Description = text
-	local value = if text == nil then "" else tostring(text)
-	self.DescLabel.Text = value
-	self.DescLabel.Visible = value ~= ""
+	self.DescLabel.Text = if text == nil then "" else tostring(text)
+	self:_SyncBlank()
 	return self
 end
 Element.SetDescription = Element.SetDesc
@@ -3819,7 +3838,11 @@ end
 
 function Element:SetVisible(visible)
 	self._hidden = visible == false
-	self.Frame.Visible = not self._hidden
+	return self:_Show()
+end
+
+function Element:_Show()
+	self.Frame.Visible = not (self._hidden or self._blank)
 	if self.Container._UpdateSeparators then
 		self.Container:_UpdateSeparators()
 	end
@@ -4271,7 +4294,12 @@ function Button:_SetIcon(kind)
 end
 
 function Button:_Layout(instant)
-	local count = #self.SubButtons
+	local count = 0
+	for _, sub in ipairs(self.SubButtons) do
+		if sub.Frame.Visible then
+			count += 1
+		end
+	end
 	local rows = count * 30 + max(count - 1, 0) * 2
 	self._guide.Size = fromOffset(1, max(rows - 15, 0))
 	local height = (self.Expanded and count > 0) and (rows + 13) or 0
@@ -4312,7 +4340,7 @@ function Button:AddSubButton(a, b)
 		Name = "SubButton",
 		BackgroundTransparency = 1,
 		Size = udim2(1, 0, 0, 30),
-		LayoutOrder = #self.SubButtons + 1,
+		LayoutOrder = NextOrder(self),
 		Parent = self.SubList,
 	})
 	local tick = Create("Frame", {
@@ -4337,21 +4365,19 @@ function Button:AddSubButton(a, b)
 			return sub.Pressed and Theme.ElementPress or Theme.ElementHover
 		end,
 	})
+	sub.Description = opts.Description
 	sub.TitleLabel = Text(button, sub.Title, 13, "Medium", "Text", {
 		Position = fromOffset(10, 0),
 		Size = udim2(1, -20, 1, 0),
 		TextTruncate = Enum.TextTruncate.AtEnd,
 	})
-	if opts.Description then
-		sub.TitleLabel.Size = udim2(0.55, -10, 1, 0)
-		sub.DescLabel = Text(button, opts.Description, 12, "Regular", "SubText", {
-			AnchorPoint = vector2(1, 0),
-			Position = udim2(1, -10, 0, 0),
-			Size = udim2(0.45, -10, 1, 0),
-			TextXAlignment = XALIGN.Right,
-			TextTruncate = Enum.TextTruncate.AtEnd,
-		})
-	end
+	sub.DescLabel = Text(button, sub.Description or "", 12, "Regular", "SubText", {
+		AnchorPoint = vector2(1, 0),
+		Position = udim2(1, -10, 0, 0),
+		Size = udim2(0.45, -10, 1, 0),
+		TextXAlignment = XALIGN.Right,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+	})
 
 	Hover(button, function()
 		Tween(button, { BackgroundTransparency = 0 }, 0.15)
@@ -4374,13 +4400,29 @@ function Button:AddSubButton(a, b)
 	insert(self.SubButtons, sub)
 	Adopt(row)
 	self:_SetIcon("ChevronDown")
-	self:_Layout()
+	sub:_Sync()
 	return sub
 end
 
+function SubButton:_Sync()
+	local noTitle, noDesc = Hide.Blank(self.Title), Hide.Blank(self.Description)
+	self.DescLabel.Visible = not noDesc
+	self.TitleLabel.Size = noDesc and udim2(1, -20, 1, 0) or udim2(0.55, -10, 1, 0)
+	self.Frame.Visible = not (noTitle and noDesc)
+	self.Parent:_Layout()
+end
+
 function SubButton:SetTitle(text)
-	self.Title = text
-	self.TitleLabel.Text = text
+	self.Title = if text == nil then "" else tostring(text)
+	self.TitleLabel.Text = self.Title
+	self:_Sync()
+	return self
+end
+
+function SubButton:SetDesc(text)
+	self.Description = text
+	self.DescLabel.Text = if text == nil then "" else tostring(text)
+	self:_Sync()
 	return self
 end
 
@@ -7175,12 +7217,21 @@ end
 function Container:AddParagraph(a, b)
 	local opts = type(a) == "string" and { Title = a, Content = type(b) == "string" and b or nil } or (a or {})
 	local element = setmetatable(Card(self, {
-		Title = opts.Title or "Paragraph",
-		Description = opts.Content or opts.Description or "",
+		Title = opts.Title or "",
+		Description = opts.Content or opts.Description or opts.Desc or "",
+		Tooltip = opts.Tooltip,
 	}, "Paragraph", false), Paragraph)
 	SetTextSize(element.DescLabel, 13)
 	element.Window._elements[element] = true
 	Adopt(element.Frame)
+	element._onText = function(item)
+		local blank = Hide.Blank(item.Title) and Hide.Blank(item.Description)
+		if blank ~= item._blank then
+			item._blank = blank
+			item:_Show()
+		end
+	end
+	element:_SyncBlank()
 	return element
 end
 
@@ -7220,12 +7271,14 @@ function Container:AddLabel(text, opts)
 	object = {
 		Frame = frame,
 		Label = label,
-		SetText = function(_, value)
-			label.Text = tostring(value)
+		SetText = function(item, value)
+			label.Text = if value == nil then "" else tostring(value)
+			item._blank = Hide.Blank(value)
+			frame.Visible = not (item._hidden or item._blank)
 		end,
 		SetVisible = function(item, visible)
 			item._hidden = visible == false
-			frame.Visible = not item._hidden
+			frame.Visible = not (item._hidden or item._blank)
 		end,
 		Destroy = function()
 			local index = table.find(misc, object)
@@ -7235,6 +7288,8 @@ function Container:AddLabel(text, opts)
 			frame:Destroy()
 		end,
 	}
+	object._blank = Hide.Blank(text)
+	frame.Visible = not object._blank
 	insert(misc, object)
 	if self.Boxed then
 		self:_QueueSeparators()
@@ -7388,6 +7443,7 @@ do
 		element.Name = opts.Name or LocalPlayer.DisplayName
 		element.Greeting = opts.Greeting
 		element.Static = opts.Description
+		element.StaticTitle = opts.Title
 		local size = opts.AvatarSize or 44
 		local avatar = Create("ImageLabel", {
 			Name = "Avatar",
@@ -7404,7 +7460,6 @@ do
 		SetTextSize(element.TitleLabel, 17)
 		FontRegistry[element.TitleLabel].Weight = "Bold"
 		element.TitleLabel.FontFace = Fonts.Bold
-		element.DescLabel.Visible = true
 
 		Greetings[element] = true
 		Pulse.Add(TickGreetings)
@@ -7425,11 +7480,29 @@ do
 				title, line = customTitle, customLine or line
 			end
 		end
-		self.Title, self.Description = title, self.Static or line
-		self.TitleLabel.Text = title
+		self.Title, self.Description = self.StaticTitle or title, self.Static or line
+		self.TitleLabel.Text = self.Title
 		self.DescLabel.Text = self.Description
+		self:_SyncBlank()
 		return self
 	end
+
+	function Greeting:SetTitle(text)
+		self.StaticTitle = text
+		if text == nil then
+			return self:Refresh()
+		end
+		return Element.SetTitle(self, text)
+	end
+
+	function Greeting:SetDesc(text)
+		self.Static = text
+		if text == nil then
+			return self:Refresh()
+		end
+		return Element.SetDesc(self, text)
+	end
+	Greeting.SetDescription = Greeting.SetDesc
 
 	function Greeting:SetName(name)
 		self.Name = name
@@ -7438,12 +7511,25 @@ do
 end
 
 do
-	local function BareCard(element, opts)
-		if opts.Title == nil and (element.Description or "") == "" then
-			element.Header.Visible = false
-			return 12
+	local function FitMedia(element)
+		local bare = Hide.Blank(element.Title) and Hide.Blank(element.Description)
+		element.Header.Visible = not bare
+		element._top = bare and 12 or 0
+		local box = element._box
+		if box then
+			box.Size = udim2(1, 0, 0, element._height + 12 + element._top)
+			box:FindFirstChildOfClass("UIPadding").PaddingTop = udim(0, element._top)
 		end
-		return 0
+	end
+
+	local function BareCard(element, opts)
+		if opts.Title == nil then
+			element.Title = ""
+			element.TitleLabel.Text = ""
+		end
+		element._onText = FitMedia
+		element:_SyncBlank()
+		return element._top
 	end
 
 	local Viewport, Picture, Radio, Code = Class(), Class(), Class(), Class()
@@ -7494,6 +7580,7 @@ do
 		local camera = Create("Camera", { FieldOfView = opts.FieldOfView or 40, Parent = view })
 		view.CurrentCamera = camera
 		element._view, element._camera = view, camera
+		element._box, element._height = box, opts.Height or 180
 
 		view.InputBegan:Connect(function(input)
 			if not IsPointer(input) then
@@ -7610,8 +7697,7 @@ do
 		})
 		Corner(element._image, 8)
 		Bind(element._image, { BackgroundColor3 = "Input" })
-		element._box = box
-		element._top = top
+		element._box, element._height = box, opts.Height or 160
 		Register(element)
 		return element
 	end
@@ -7622,6 +7708,7 @@ do
 	end
 
 	function Picture:SetHeight(height)
+		self._height = height
 		self._box.Size = udim2(1, 0, 0, height + 12 + self._top)
 		return self
 	end
@@ -7863,6 +7950,38 @@ function Tab:SetTitle(text: string)
 	return self
 end
 
+function Tab:SetIcon(icon)
+	local image = ResolveImage(icon)
+	if image == "" then
+		return self
+	end
+	if self._icon then
+		self._icon.Image = image
+		return self
+	end
+	local window = self.Window
+	if self._initial then
+		self._initial:Destroy()
+		self._initial = nil
+	end
+	self._icon = Create("ImageLabel", {
+		Name = "Icon",
+		AnchorPoint = vector2(0, 0.5),
+		Position = window.SidebarCollapsed and udim2(0.5, -8, 0.5, 0) or udim2(0, 14, 0.5, 0),
+		Size = fromOffset(16, 16),
+		BackgroundTransparency = 1,
+		Image = image,
+		Parent = self.Button,
+	})
+	Bind(self._icon, { ImageColor3 = function()
+		return Theme.Text
+	end })
+	Adopt(self._icon)
+	self._label.Position = fromOffset(38, 0)
+	self._label.Size = udim2(0, window.TabWidth - 38 - (self.Section and 37 or 25), 1, 0)
+	return self
+end
+
 function Tab:_Render(instant)
 	local time = instant and 0 or 0.22
 	Tween(self.Button, { BackgroundTransparency = (self.Hovered and not self.Selected) and 0.45 or 1 }, time)
@@ -7938,16 +8057,6 @@ function Tab:AddSection(title, opts)
 			section:SetOpened(not section.Opened)
 		end)
 	end
-	if opts.Description then
-		section._description = Text(frame, opts.Description, 12, "Regular", "SubText", {
-			Size = udim2(1, -12, 0, 0),
-			AutomaticSize = AUTO.Y,
-			TextWrapped = true,
-			LayoutOrder = 2,
-		})
-		Padding(section._description, 0, 0, 2, 6)
-	end
-
 	local content = Create("Frame", {
 		Name = "Content",
 		BackgroundTransparency = 1,
@@ -7984,6 +8093,9 @@ function Tab:AddSection(title, opts)
 	end
 	insert(self._sections, section)
 	Adopt(frame)
+	section._head = header
+	section:SetDesc(opts.Description)
+	section:_SyncHead()
 	return section
 end
 
@@ -8091,6 +8203,7 @@ function Section:SetOpened(state)
 		return self
 	end
 	self.Opened = state
+	self:_SyncHead()
 	self._token += 1
 	local token = self._token
 	local content, inner = self.Content, self.Inner
@@ -8129,9 +8242,35 @@ function Section:SetOpened(state)
 	return self
 end
 
+function Section:_SyncHead()
+	self._head.Visible = not Hide.Blank(self.Title) or not self.Opened
+end
+
 function Section:SetTitle(text)
-	self.Title = text
-	self._label.Text = text
+	self.Title = if text == nil then "" else tostring(text)
+	self._label.Text = self.Title
+	self:_SyncHead()
+	return self
+end
+
+function Section:SetDesc(text)
+	local label = self._description
+	if not label then
+		if Hide.Blank(text) then
+			return self
+		end
+		label = Text(self.Frame, "", 12, "Regular", "SubText", {
+			Size = udim2(1, -12, 0, 0),
+			AutomaticSize = AUTO.Y,
+			TextWrapped = true,
+			LayoutOrder = 2,
+		})
+		Padding(label, 0, 0, 2, 6)
+		Adopt(label)
+		self._description = label
+	end
+	label.Text = if text == nil then "" else tostring(text)
+	label.Visible = not Hide.Blank(text)
 	return self
 end
 
@@ -8528,6 +8667,7 @@ do
 			AutomaticSize = AUTO.Y,
 			TextTruncate = Enum.TextTruncate.AtEnd,
 			LayoutOrder = 1,
+			Visible = not Hide.Blank(window.Title),
 			ZIndex = 3,
 		})
 		window.SubTitleLabel = Text(titleStack, window.SubTitle, 11, "Regular", "SubText", {
@@ -8535,7 +8675,7 @@ do
 			AutomaticSize = AUTO.Y,
 			TextTruncate = Enum.TextTruncate.AtEnd,
 			LayoutOrder = 2,
-			Visible = window.SubTitle ~= "",
+			Visible = not Hide.Blank(window.SubTitle),
 			ZIndex = 3,
 		})
 		local pageTitle = Text(rightZone, "", 14, "Bold", "Text", {
@@ -9336,16 +9476,18 @@ function Window:SetControlStyle(style)
 end
 
 function Window:SetTitle(text)
+	text = if text == nil then "" else tostring(text)
 	CConsole.setTitle(text)
 	self.Title = text
 	self.TitleLabel.Text = text
+	self.TitleLabel.Visible = not Hide.Blank(text)
 	return self
 end
 
 function Window:SetSubTitle(text)
 	self.SubTitle = text or ""
 	self.SubTitleLabel.Text = self.SubTitle
-	self.SubTitleLabel.Visible = self.SubTitle ~= ""
+	self.SubTitleLabel.Visible = not Hide.Blank(self.SubTitle)
 	return self
 end
 
@@ -9472,14 +9614,15 @@ function Window:AddTab(config, icon)
 	end
 
 	local textX = 14
-	if config.Icon then
+	local image = config.Icon and ResolveImage(config.Icon) or ""
+	if image ~= "" then
 		tab._icon = Create("ImageLabel", {
 			Name = "Icon",
 			AnchorPoint = vector2(0, 0.5),
 			Position = self.SidebarCollapsed and udim2(0.5, -8, 0.5, 0) or udim2(0, 14, 0.5, 0),
 			Size = fromOffset(16, 16),
 			BackgroundTransparency = 1,
-			Image = ResolveImage(config.Icon),
+			Image = image,
 			Parent = button,
 		})
 		Bind(tab._icon, { ImageColor3 = color })
@@ -9894,7 +10037,7 @@ function Window:_Filter(query)
 			local match = not searching
 				or string.find(lower(tostring(element.Title or "")), q, 1, true) ~= nil
 				or string.find(lower(tostring(element.Description or "")), q, 1, true) ~= nil
-			local shown = match and not element._hidden
+			local shown = match and not element._hidden and not element._blank
 			element.Frame.Visible = shown
 			if shown and element.Container ~= tab then
 				sectionHits[element.Container] = true
@@ -9902,7 +10045,7 @@ function Window:_Filter(query)
 		end
 	end
 	for _, item in ipairs(tab._misc) do
-		item.Frame.Visible = not searching and not item._hidden
+		item.Frame.Visible = not searching and not item._hidden and not item._blank
 	end
 	for _, section in ipairs(tab._sections) do
 		section.Frame.Visible = not section._hidden and (not searching or sectionHits[section] == true)
@@ -9953,23 +10096,31 @@ function Window:Dialog(config)
 	})
 	Padding(message, 20, 20, 20, 20)
 	List(message, 8, nil, Enum.HorizontalAlignment.Center)
-	Text(message, config.Title or "Dialog", 16, "Bold", "Text", {
-		Size = udim2(1, 0, 0, 20),
-		AutomaticSize = AUTO.Y,
-		TextWrapped = true,
-		TextXAlignment = XALIGN.Center,
-		LayoutOrder = 1,
-	})
-	if config.Content then
-		Text(message, config.Content, 13, "Regular", "SubText", {
+	local function line(text, size, weight, color, order)
+		local label = Text(message, "", size, weight, color, {
 			Size = udim2(1, 0, 0, 0),
 			AutomaticSize = AUTO.Y,
 			TextWrapped = true,
-			RichText = true,
+			RichText = order == 2,
 			TextXAlignment = XALIGN.Center,
-			LayoutOrder = 2,
+			LayoutOrder = order,
 		})
+		local function set(value)
+			label.Text = if value == nil then "" else tostring(value)
+			label.Visible = not Hide.Blank(value)
+		end
+		set(text)
+		return function(self, value)
+			set(value)
+			return self
+		end
 	end
+	local title = config.Title
+	if title == nil then
+		title = "Dialog"
+	end
+	dialog.SetTitle = line(title, 16, "Bold", "Text", 1)
+	dialog.SetContent = line(config.Content, 13, "Regular", "SubText", 2)
 	local rule = Create("Frame", { Name = "Rule", Size = udim2(1, 0, 0, 1), LayoutOrder = 2, Parent = card })
 	Bind(rule, { BackgroundColor3 = "Divider" })
 	local row = Create("Frame", { Name = "Buttons", BackgroundTransparency = 1, Size = udim2(1, 0, 0, 46), LayoutOrder = 3, Parent = card })
