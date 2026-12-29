@@ -4,7 +4,7 @@ local UbunLuaU
 
 local ok, err = xpcall(function()
 -- Ubun-LuaU showcase. Flag = first string argument of an element ("AutoFarm"); it saves the value in configs and reads it back through UbunLuaU.Flags / UbunLuaU.Options. The flag is optional. beta picks the beta or stable build.
-local beta = false -- keep this false unless you want to use the beta.
+local beta = true -- keep this false unless you want to use the beta.
 
 if beta then
     UbunLuaU = loadstring(game:HttpGet("https://raw.githubusercontent.com/notgatoooo/Ubun-LuaU/refs/heads/main/beta/src/library.lua"))()
@@ -33,11 +33,44 @@ local Window = UbunLuaU:CreateWindow({
 	UnloadOnClose = true,
 	AnimationSpeed = 0.75,
 	Folder = "Ubun-LuaU-Example",
+
+	-- More options (uncomment to use):
+	-- Icon = 118685771787843,            -- logo in the title bar and Open UI pill
+	-- SearchIcon = "Search",             -- title bar search button image
+	-- MenuIcon = "Menu",                 -- title bar menu button image
+	-- Position = UDim2.fromScale(0.5, 0.5),
+	-- MinSize = Vector2.new(440, 290),   -- smallest size when resizing
+	-- TabWidth = 188,                    -- sidebar width
+	-- Scale = 1,                         -- starting interface size
+	-- AutoScale = true,                  -- false = don't adapt to the screen size
+	-- Resizable = true,
+	-- Draggable = true,
+	-- Shadow = true,
+	-- Search = true,                     -- false = no search
+	-- CornerRadius = 12,
+	-- ControlStyle = "macOS",            -- or "Ubuntu"
+	-- RightToLeft = false,               -- Inverted is another name for it
+	-- Animations = true,
+	-- Accent = Color3.fromRGB(233, 84, 32),
+	-- FontWeight = "Medium",
+	-- ToggleButton = "Auto",             -- "Always" / "Never"
+	-- ToggleButtonText = "Open UI",
+	-- HideButtonText = "Hide UI",
+	-- ToggleButtonPosition = UDim2.new(0.5, 0, 0, 10),
 })
+
+--[==[ ICONS
+Every Icon / Image option accepts:
+  118685771787843 or "118685771787843"   asset id
+  "rbxassetid://118685771787843"         content url
+  "folder/icon.png"                      file in the executor's workspace (needs getcustomasset)
+  "Search", "Menu", "Close", "Minus", "Maximize", "Restore"   built in (needs getcustomasset + writefile)
+Tab icons are tinted with the text colour, so use white images.
+]==]
 
 -- Window:AddTab({ Title, Icon }) -> Tab. Adds a sidebar page. Tabs and sections share all the Add... functions.
 -- This one sits outside any tab section.
-local Home = Window:AddTab({ Title = "Home" })
+local Home = Window:AddTab({ Title = "Home", Icon = "Menu" })
 
 -- AddGUI(opts) -> Greeting. Avatar card with a greeting by time and special day.
 -- opts: Name, Greeting, Description, AvatarSize, UserId.
@@ -711,6 +744,112 @@ do
 	Tests:AddSection("Empty section")
 
 	Window:AddTab({ Title = "Empty" })
+end
+
+do
+	local Demo = Window:AddTab({ Title = "Icons & text", Icon = 118685771787843 })
+
+	local icons = Demo:AddSection("Tab icons", { Description = "Tab:SetIcon(icon) changes it at any time" })
+	icons:AddButtonGroup({
+		Buttons = {
+			{ Title = "Search", Callback = function() Demo:SetIcon("Search") end },
+			{ Title = "Close", Callback = function() Demo:SetIcon("Close") end },
+			{ Title = "Asset id", Callback = function() Demo:SetIcon(90812069520281) end },
+		},
+	})
+	icons:AddInput("CustomIcon", {
+		Title = "Your own icon",
+		Placeholder = "asset id or file path",
+		Finished = true,
+		Callback = function(text)
+			if text ~= "" then
+				Demo:SetIcon(text)
+			end
+		end,
+	})
+
+	-- Blank (empty or only spaces) text is hidden, not removed. Set text to show it.
+	local blank = Demo:AddSection("Blank text")
+	local hiddenParagraph = blank:AddParagraph({ Title = "   ", Content = "" })
+	local hiddenLabel = blank:AddLabel("   ")
+	local toggle = blank:AddToggle("BlankDesc", { Title = "Toggle", Description = "   " })
+	blank:AddButtonGroup({
+		Buttons = {
+			{ Title = "Fill in", Style = "Primary", Callback = function()
+				hiddenParagraph:SetTitle("Hello")
+				hiddenParagraph:SetContent("I was here all along.")
+				hiddenLabel:SetText("So was this label.")
+				toggle:SetDesc("And this description.")
+			end },
+			{ Title = "Blank again", Callback = function()
+				hiddenParagraph:SetTitle("")
+				hiddenParagraph:SetContent("")
+				hiddenLabel:SetText("")
+				toggle:SetDesc("")
+			end },
+		},
+	})
+
+	local extra = Demo:AddSection("Extra options")
+	-- Any element: Tooltip, Flag, Save = false (leave out of configs).
+	extra:AddSlider("Precise", { Title = "Decimals", Min = 0, Max = 1, Step = 0.05, Rounding = 2, Default = 0.5, Tooltip = "Step + Rounding", Save = false })
+	extra:AddProgress({ Title = "Coins", Min = 0, Max = 500, Default = 120, Suffix = " coins", Rounding = 0, Save = true, Flag = "Coins" })
+	-- Dropdown: MaxHeight, Width, Search, CloseOnSelect, AllowNull, Placeholder,
+	-- OptionText(value), OptionImage(value), OptionColor(value), OptionFont(value).
+	extra:AddDropdown("Rarity", {
+		Title = "Custom rows",
+		Values = { "Common", "Rare", "Epic" },
+		AllowNull = true,
+		Placeholder = "None",
+		Width = 180,
+		MaxHeight = 160,
+		OptionText = function(value) return value .. " item" end,
+		OptionColor = function(value)
+			return ({ Common = Color3.fromRGB(170, 170, 170), Rare = Color3.fromRGB(80, 170, 255), Epic = Color3.fromRGB(190, 110, 255) })[value]
+		end,
+	})
+	extra:AddDropdown("Pictures", {
+		Title = "Rows with icons",
+		Values = { "Search", "Menu", "Close" },
+		OptionImage = function(value) return value end,
+		OptionFont = function() return Font.fromEnum(Enum.Font.Arcade) end,
+	})
+	extra:AddInput("Wide", { Title = "Input options", Width = 220, ClearOnFocus = true, Clearable = false })
+	-- Greeting(name, date) returns the title and the line under it.
+	extra:AddGUI({
+		Name = "friend",
+		AvatarSize = 56,
+		UserId = 1,
+		Greeting = function(name, date)
+			return "Hey " .. name, "It is " .. date.hour .. ":00"
+		end,
+	})
+	extra:AddViewport({ Title = "Viewport options", Height = 140, Yaw = 45, Pitch = 15, Spin = 0, Zoom = 1.2, FieldOfView = 50 })
+	extra:AddImage({ Image = "Search", Height = 60, ScaleType = "Fit" })
+	extra:AddNotificationPosition({ Title = "Where notifications appear", Default = "Top" })
+	extra:AddButtonGroup({
+		Height = 40,
+		Buttons = {
+			{ Title = "Anonymous", Callback = function() UbunLuaU:SetAnonymous(true) end },
+			{ Title = "Show name", Callback = function() UbunLuaU:SetAnonymous(false) end },
+		},
+	})
+
+	-- Notifications and dialogs: SetTitle / SetContent update them while open.
+	extra:AddButton({
+		Title = "Live notification",
+		Callback = function()
+			local note = UbunLuaU:Notify({
+				Title = "Working...",
+				SubContent = "SubContent is the small third line",
+				Duration = 0,
+				Buttons = { { Title = "Keep open", KeepOpen = true, Callback = function() print("still here") end } },
+			})
+			task.delay(2, function()
+				note:SetTitle("Done"):SetContent("This line was blank before.")
+			end)
+		end,
+	})
 end
 
 -- Window:AddSettingsTab({ Title, Icon }). Ready-made settings page: look, configs, saved themes, about.
