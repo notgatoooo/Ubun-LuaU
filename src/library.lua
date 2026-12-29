@@ -1032,6 +1032,9 @@ while not LocalPlayer do
 	LocalPlayer = Players.LocalPlayer
 end
 local IsMobile = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+pcall(function()
+	IsMobile = UserInputService.PreferredInput == Enum.PreferredInput.Touch
+end)
 UbunLuaU.IsMobile = IsMobile
 
 local INPUT = Enum.UserInputType
@@ -1039,7 +1042,7 @@ local AUTO = Enum.AutomaticSize
 local XALIGN = Enum.TextXAlignment
 local PILL = udim(1, 0)
 local WHITE, BLACK = Color3.new(1, 1, 1), Color3.new(0, 0, 0)
-local TOPBAR, TAB_HEIGHT, TAB_GAP = 46, 34, 3
+local TOPBAR, TAB_HEIGHT, TAB_GAP = 46, IsMobile and 40 or 34, 3
 
 local Theme, ThemeBase = {}, nil
 local Keep
@@ -2674,6 +2677,20 @@ do
 		end
 	end)
 
+	local function avoidKeyboard()
+		defer(function()
+			for _, window in ipairs(UbunLuaU.Windows) do
+				window:_AvoidKeyboard()
+			end
+		end)
+	end
+	pcall(function()
+		Connect(UserInputService:GetPropertyChangedSignal("OnScreenKeyboardVisible"), avoidKeyboard)
+		Connect(UserInputService:GetPropertyChangedSignal("OnScreenKeyboardPosition"), avoidKeyboard)
+	end)
+	Connect(UserInputService.TextBoxFocused, avoidKeyboard)
+	Connect(UserInputService.TextBoxFocusReleased, avoidKeyboard)
+
 	Connect(UserInputService.WindowFocusReleased, function()
 		EndDrag()
 	end)
@@ -3297,12 +3314,12 @@ function UbunLuaU:Notify(config: (NotifyConfig | string)?)
 			local hovered = false
 			local button = Create("TextButton", {
 				Name = "Action",
-				Size = fromOffset(0, 26),
+				Size = fromOffset(0, IsMobile and 32 or 26),
 				AutomaticSize = AUTO.X,
 				LayoutOrder = index,
 				Parent = actions,
 			})
-			Create("UISizeConstraint", { MinSize = vector2(64, 26), Parent = button })
+			Create("UISizeConstraint", { MinSize = vector2(64, IsMobile and 32 or 26), Parent = button })
 			Padding(button, 0, 12, 0, 12)
 			List(button, 0, Enum.FillDirection.Horizontal, Enum.HorizontalAlignment.Center, Enum.VerticalAlignment.Center)
 			Corner(button, PILL)
@@ -3361,7 +3378,7 @@ function UbunLuaU:Notify(config: (NotifyConfig | string)?)
 		Bind(fill, { BackgroundColor3 = typeColor })
 	end
 
-	local closeSize = IsMobile and 28 or 22
+	local closeSize = IsMobile and 32 or 22
 	local close = Create("TextButton", {
 		Name = "Close",
 		AnchorPoint = vector2(1, 0),
@@ -3381,7 +3398,7 @@ function UbunLuaU:Notify(config: (NotifyConfig | string)?)
 	local function measure()
 		return fader.AbsoluteSize.Y / scale()
 	end
-	local item = { Wrap = wrap, Height = 0 }
+	local item = { Wrap = wrap, Height = 0, Note = notification, Timed = (duration or 0) > 0 }
 
 	local timer = { Left = duration, Token = 0 }
 	local hovered, held = false, false
@@ -3515,6 +3532,16 @@ function UbunLuaU:Notify(config: (NotifyConfig | string)?)
 		notification.Shown = true
 		item.Height = measure()
 		insert(Notices.Items, item)
+		local extra = #Notices.Items - (IsMobile and 3 or 5)
+		for _, other in ipairs(clone(Notices.Items)) do
+			if extra <= 0 then
+				break
+			end
+			if other ~= item and other.Timed and not other.Note.Closed then
+				other.Note:Close()
+				extra -= 1
+			end
+		end
 		Notices.Restack()
 		PlaceNotifications()
 
@@ -3817,15 +3844,23 @@ function Element:_SyncBlank()
 end
 
 function Element:SetTitle(text)
-	self.Title = if text == nil then "" else tostring(text)
-	self.TitleLabel.Text = self.Title
+	local value = if text == nil then "" else tostring(text)
+	if value == self.Title and value == self.TitleLabel.Text then
+		return self
+	end
+	self.Title = value
+	self.TitleLabel.Text = value
 	self:_SyncBlank()
 	return self
 end
 
 function Element:SetDesc(text)
+	local value = if text == nil then "" else tostring(text)
+	if text == self.Description and value == self.DescLabel.Text then
+		return self
+	end
 	self.Description = text
-	self.DescLabel.Text = if text == nil then "" else tostring(text)
+	self.DescLabel.Text = value
 	self:_SyncBlank()
 	return self
 end
@@ -4300,7 +4335,7 @@ function Button:_Layout(instant)
 			count += 1
 		end
 	end
-	local rows = count * 30 + max(count - 1, 0) * 2
+	local rows = count * (IsMobile and 38 or 30) + max(count - 1, 0) * 2
 	self._guide.Size = fromOffset(1, max(rows - 15, 0))
 	local height = (self.Expanded and count > 0) and (rows + 13) or 0
 	Tween(self.Body, { Size = udim2(1, 0, 0, height) }, instant and 0 or 0.35)
@@ -4339,7 +4374,7 @@ function Button:AddSubButton(a, b)
 	local row = Create("Frame", {
 		Name = "SubButton",
 		BackgroundTransparency = 1,
-		Size = udim2(1, 0, 0, 30),
+		Size = udim2(1, 0, 0, IsMobile and 38 or 30),
 		LayoutOrder = NextOrder(self),
 		Parent = self.SubList,
 	})
@@ -5367,7 +5402,7 @@ do
 			local row = { Value = value, Hovered = false }
 			local button = Create("TextButton", {
 				Name = "Option",
-				Size = udim2(1, -4, 0, 30),
+				Size = udim2(1, -4, 0, IsMobile and 38 or 30),
 				BackgroundTransparency = 1,
 				ClipsDescendants = true,
 				LayoutOrder = index,
@@ -5482,7 +5517,8 @@ do
 
 	function Dropdown:_Resize(time)
 		local count = self._count or #self.Rows
-		local listHeight = count > 0 and min(count * 30 + (count - 1) * 2, self.MaxHeight) or 30
+		local row = IsMobile and 38 or 30
+		local listHeight = count > 0 and min(count * row + (count - 1) * 2, self.MaxHeight) or row
 		self._list.Size = udim2(1, 0, 0, listHeight)
 		local _, duration = Tween(self._body, { Size = udim2(1, 0, 0, self.Opened and (self._top + listHeight + 14) or 0) }, time or 0.35)
 		return duration
@@ -5525,7 +5561,8 @@ do
 				index += 1
 				if row.Value == self.Value then
 					local height = self._list.Size.Y.Offset
-					local top = max((index - 1) * 32 - (height - 30) / 2, 0)
+					local row = IsMobile and 38 or 30
+					local top = max((index - 1) * (row + 2) - (height - row) / 2, 0)
 					local scale = self.Window.UIScale.Scale
 					local target = vector2(0, min(top, max(self._count * 32 - 2 - height, 0)) * scale)
 					local list = self._list
@@ -7118,7 +7155,7 @@ function Container:AddStepper(a, b)
 			Name = kind,
 			AnchorPoint = vector2(right and 1 or 0, 0.5),
 			Position = udim2(right and 1 or 0, right and -2 or 2, 0.5, 0),
-			Size = fromOffset(28, 26),
+			Size = fromOffset(IsMobile and 32 or 28, IsMobile and 30 or 26),
 			BackgroundTransparency = 1,
 			ZIndex = 2,
 			Parent = capsule,
@@ -7749,7 +7786,7 @@ do
 			local row = { Value = value, Hovered = false }
 			local button = Create("TextButton", {
 				Name = "Choice",
-				Size = udim2(1, 0, 0, 34),
+				Size = udim2(1, 0, 0, IsMobile and 40 or 34),
 				BackgroundTransparency = 1,
 				LayoutOrder = index,
 				Parent = self._list,
@@ -7855,7 +7892,7 @@ do
 			Name = "Copy",
 			AnchorPoint = vector2(1, 0.5),
 			Position = udim2(1, 0, 0.5, 0),
-			Size = fromOffset(64, 26),
+			Size = fromOffset(64, IsMobile and 32 or 26),
 			ZIndex = 2,
 			Parent = element.Header,
 		})
@@ -8024,7 +8061,7 @@ function Tab:AddSection(title, opts)
 	local header = Create("TextButton", {
 		Name = "Header",
 		BackgroundTransparency = 1,
-		Size = udim2(1, 0, 0, 28),
+		Size = udim2(1, 0, 0, IsMobile and 36 or 28),
 		LayoutOrder = 1,
 		Parent = frame,
 	})
@@ -8578,7 +8615,7 @@ do
 			Parent = topbar,
 		})
 
-		local circleSize, hit, gap = IsMobile and 26 or 22, IsMobile and 30 or 24, IsMobile and 6 or 8
+		local circleSize, hit, gap = IsMobile and 28 or 22, IsMobile and 34 or 24, IsMobile and 4 or 8
 		local controls = Create("Frame", {
 			Name = "Controls",
 			BackgroundTransparency = 1,
@@ -8596,7 +8633,7 @@ do
 		RoundButton(controls, "Close", "Close", circleSize, hit, 3)
 		local controlsWidth = hit * 3 + gap * 2 + 10
 
-		local lightSize, lightHit = IsMobile and 15 or 13, IsMobile and 26 or 21
+		local lightSize, lightHit = IsMobile and 15 or 13, IsMobile and 32 or 21
 		local lights = Create("Frame", {
 			Name = "Lights",
 			BackgroundTransparency = 1,
@@ -8965,6 +9002,7 @@ do
 					holder.Position = fromOffset(origin.X + sx * (width - startSize.X) * factor / 2, origin.Y + sy * (height - startSize.Y) * factor / 2)
 					holder.Size = fromOffset(width, height)
 					window.Size = vector2(width, height)
+					window._wanted = nil
 					window._home = holder.Position
 					local now = clock()
 					if now >= nextLayout then
@@ -9209,8 +9247,28 @@ end
 
 function Window:_UpdateScale()
 	local base = 1
-	local reference = self.Maximized and self._restore.Size or self.Size
 	local view = self.Gui.AbsoluteSize
+	if IsMobile and self.AutoScale and not self.Maximized and view.X > 0 and view.Y > 0 then
+		local wanted = self._wanted or self.Size
+		self._wanted = wanted
+		local fit = vector2(
+			max(min(wanted.X, view.X - 24), min(wanted.X, self.MinSize.X)),
+			max(min(wanted.Y, view.Y - 24), min(wanted.Y, self.MinSize.Y))
+		)
+		if fit ~= self.Size then
+			self.Size = fit
+			self.Holder.Size = fromOffset(fit.X, fit.Y)
+		end
+	end
+	local home = self._home
+	if not self.Maximized and view.X > 0 and view.Y > 0 and home and home.X.Scale == 0 and home.Y.Scale == 0 then
+		local x, y = clamp(home.X.Offset, 0, view.X), clamp(home.Y.Offset, 0, view.Y)
+		if x ~= home.X.Offset or y ~= home.Y.Offset then
+			self._home = fromOffset(x, y)
+			self.Holder.Position = self._home
+		end
+	end
+	local reference = self.Maximized and self._restore.Size or self.Size
 	if self.AutoScale and view.X > 0 and view.Y > 0 then
 		base = min(1, (view.X - 24) / reference.X, (view.Y - 24) / reference.Y)
 	end
@@ -9226,6 +9284,26 @@ function Window:_UpdateScale()
 	end
 	if self.Visible and not self._fadeJob then
 		Tween(self.UIScale, { Scale = self.BaseScale }, 0.3)
+	end
+end
+
+function Window:_AvoidKeyboard()
+	if self.Destroyed or not self._home then
+		return
+	end
+	local lift, applied = 0, self._lift or 0
+	local box = UserInputService:GetFocusedTextBox()
+	if UserInputService.OnScreenKeyboardVisible and box and box:IsDescendantOf(self.Main) then
+		local top = UserInputService.OnScreenKeyboardPosition.Y
+		if top <= 0 then
+			top = self.Gui.AbsoluteSize.Y * 0.5
+		end
+		local bottom = box.AbsolutePosition.Y + box.AbsoluteSize.Y - self.Gui.AbsolutePosition.Y
+		lift = max(floor(bottom + applied + 12 - top), 0)
+	end
+	if lift ~= applied then
+		self._lift = lift
+		Tween(self.Holder, { Position = self._home - fromOffset(0, lift) }, 0.2)
 	end
 end
 
@@ -9496,8 +9574,10 @@ function Window:SetSize(size)
 		self:Maximize(false)
 	end
 	self.Size = ToVector2(size, self.Size)
+	self._wanted = nil
 	self.Pages.Size = fromScale(1, 1)
 	Tween(self.Holder, { Size = fromOffset(self.Size.X, self.Size.Y) }, 0.35)
+	self:_UpdateScale()
 	return self
 end
 
@@ -10639,7 +10719,15 @@ do
 		if not encodedOk then
 			return false, "Couldn't encode the settings: " .. tostring(encoded)
 		end
-		local ok, err = File.Write(self:_ConfigPath(name), encoded)
+		local path = self:_ConfigPath(name)
+		local previous = File.Read(path)
+		if previous then
+			local valid, data = pcall(HttpService.JSONDecode, HttpService, previous)
+			if valid and type(data) == "table" then
+				File.Write(path .. ".bak.txt", previous)
+			end
+		end
+		local ok, err = File.Write(path, encoded)
 		if not ok then
 			return false, tostring(err or "Couldn't write the file.")
 		end
@@ -10656,19 +10744,32 @@ do
 		if not File.Supported() then
 			return nil, Unsupported
 		end
-		local raw = name ~= "" and File.Read(self:_ConfigPath(name))
+		local path = self:_ConfigPath(name)
+		local function decode(raw)
+			if not raw then
+				return nil
+			end
+			local ok, decoded = pcall(HttpService.JSONDecode, HttpService, raw)
+			if not ok or type(decoded) ~= "table" then
+				return nil
+			end
+			local flags = decoded.Flags or decoded
+			return type(flags) == "table" and flags or nil
+		end
+		local raw = name ~= "" and File.Read(path)
 		if not raw then
 			return nil, "Config \"" .. name .. "\" was not found."
 		end
-		local ok, decoded = pcall(HttpService.JSONDecode, HttpService, raw)
-		if not ok or type(decoded) ~= "table" then
-			return nil, "Config \"" .. name .. "\" is corrupted."
+		local flags = decode(raw)
+		if flags then
+			return flags
 		end
-		local flags = decoded.Flags or decoded
-		if type(flags) ~= "table" then
-			return nil, "Config \"" .. name .. "\" is corrupted."
+		flags = decode(File.Read(path .. ".bak.txt"))
+		if flags then
+			warn("[Ubun-LuaU] Config \"" .. name .. "\" was damaged, loaded its backup.")
+			return flags
 		end
-		return flags
+		return nil, "Config \"" .. name .. "\" is corrupted."
 	end
 
 	function UbunLuaU:_LoadFlag(flag: string, value: any)
@@ -10742,6 +10843,7 @@ do
 		if not File.Delete(self:_ConfigPath(name)) then
 			return false, "Couldn't delete the file."
 		end
+		File.Delete(self:_ConfigPath(name) .. ".bak.txt")
 		local names = ReadIndex()
 		local index = find(names, name)
 		if index then
