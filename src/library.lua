@@ -3116,7 +3116,7 @@ local function AutoCanvas(window, frame: ScrollingFrame, content: Instance, prop
 		if not window.Gui or not frame:IsDescendantOf(window.Gui) then
 			return
 		end
-		local scale = max(window.UIScale.Scale, 0.01)
+		local scale = max(window.UIScale.Scale * (window._fadeScale or 1), 0.01)
 		local height = math.ceil((content :: any)[property].Y / scale + extra - 0.01)
 		if frame.CanvasSize.Y.Offset ~= height then
 			frame.CanvasSize = fromOffset(0, height)
@@ -8912,7 +8912,7 @@ do
 
 		local lastTap = 0
 		topbar.InputBegan:Connect(function(input)
-			if not IsPointer(input) or not Peers.Owns(vector2(input.Position.X, input.Position.Y)) then
+			if not window.Visible or not IsPointer(input) or not Peers.Owns(vector2(input.Position.X, input.Position.Y)) then
 				return
 			end
 			local point = input.Position
@@ -8976,7 +8976,7 @@ do
 
 		for _, handle in ipairs(handles) do
 			handle.Object.InputBegan:Connect(function(input)
-				if not window.Resizable or window.Maximized or not IsPointer(input) then
+				if not window.Visible or not window.Resizable or window.Maximized or not IsPointer(input) then
 					return
 				end
 				if not Peers.Owns(vector2(input.Position.X, input.Position.Y)) then
@@ -9316,12 +9316,10 @@ end
 
 do
 	local MOTION = {
-		OpenTime = 0.3,
-		CloseTime = 0.24,
-		OpenScale = 0.86,
-		CloseScale = 0.9,
-		Tilt = math.rad(18),
-		Depth = 1,
+		OpenTime = 0.24,
+		CloseTime = 0.18,
+		OpenScale = 0.92,
+		CloseScale = 0.96,
 		Margin = 48,
 	}
 
@@ -9340,73 +9338,33 @@ do
 		window._fade.Visible = false
 		window._progress = window.Visible and 1 or 0
 		window.Holder.Visible = window.Visible
+		window._fade.Position = fromScale(0.5, 0.5)
+		window._fadeScale = nil
 		window.UIScale.Scale = window.BaseScale
-		local rig = window._rig
-		if rig then
-			rig.Zoom.Parent = nil
-			rig.Surface.Enabled = false
-			rig.Part.Parent = nil
+		if window._rig then
+			window._rig.Zoom.Parent = nil
 		end
 	end
 
-	local function Apply(window, opening: boolean, progress: number)
-		local camera, rig = workspace.CurrentCamera, window._rig
-		local view = window.Gui.AbsoluteSize
-		if not camera or camera.ViewportSize.Y <= 0 then
-			return false
-		end
-		local base, size, position = window.BaseScale, window.Holder.Size, window.Holder.Position
-		local width, height = size.X.Offset, size.Y.Offset
-		local canvas = vector2(width + MOTION.Margin, height + MOTION.Margin) * base
-		local away = opening and (1 - progress) ^ 2 or 1 - progress
+	-- Stays inside the ScreenGui: a SurfaceGui always renders below ScreenGuis, even with AlwaysOnTop
+	local function Apply(window, opening: boolean, alpha: number)
+		local away = 1 - alpha
 		local shrink = 1 - (1 - (opening and MOTION.OpenScale or MOTION.CloseScale)) * away
-		local pixel = 2 * MOTION.Depth * math.tan(math.rad(camera.FieldOfView) / 2) / camera.ViewportSize.Y
-		local panel = canvas * shrink * pixel
 		local hinge = opening and 1 or -1
-		local edge = height * base / 2
-		local x = position.X.Scale * view.X + position.X.Offset - view.X / 2
-		local y = view.Y / 2 - (position.Y.Scale * view.Y + position.Y.Offset)
+		local edge = window.Holder.Size.Y.Offset / 2
 
-		window._fade.Size = fromOffset(width + MOTION.Margin, height + MOTION.Margin)
-		window._fade.GroupTransparency = 1 - min(progress * 2, 1)
-		rig.Zoom.Scale = base
-		rig.Surface.CanvasSize = canvas
-		rig.Part.Size = Vector3.new(panel.X, panel.Y, 0.001)
-		rig.Part.CFrame = camera.CFrame
-			* CFrame.new(x * pixel, (y + hinge * edge) * pixel, -MOTION.Depth)
-			* CFrame.Angles(hinge * MOTION.Tilt * away, 0, 0)
-			* CFrame.new(0, -hinge * edge * shrink * pixel, 0)
-			* CFrame.Angles(0, math.pi, 0)
-		if rig.Part.Parent ~= camera then
-			rig.Part.Parent = camera
-		end
-		return true
+		window._fadeScale = shrink
+		window._rig.Zoom.Scale = shrink
+		window._fade.Position = UDim2.new(0.5, 0, 0.5, -hinge * edge * (1 - shrink))
+		window._fade.GroupTransparency = away
 	end
 
 	function MOTION.Rig(window)
 		local rig = window._rig
 		if not rig then
-			local part = Create("Part", {
-				Anchored = true,
-				CanCollide = false,
-				CanQuery = false,
-				CanTouch = false,
-				CastShadow = false,
-				Transparency = 1,
-			})
-			local surface = Create("SurfaceGui", {
-				Adornee = part,
-				AlwaysOnTop = true,
-				LightInfluence = 0,
-				ResetOnSpawn = false,
-				ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
-				Enabled = false,
-			})
-			rig = { Part = part, Surface = surface, Zoom = Create("UIScale", {}), Name = Service("HttpService"):GenerateGUID(false) }
+			rig = { Zoom = Create("UIScale", {}), Name = Service("HttpService"):GenerateGUID(false) }
 			window._rig = rig
 		end
-		local player = Service("Players").LocalPlayer
-		rig.Surface.Parent = player and player:FindFirstChildOfClass("PlayerGui") or window.Gui.Parent
 		return rig
 	end
 
@@ -9419,25 +9377,22 @@ do
 			return
 		end
 		local rig = MOTION.Rig(window)
+		local time = opening and window._progress ^ 2 or math.sqrt(1 - window._progress)
 		local duration = (opening and MOTION.OpenTime or MOTION.CloseTime) / max(UbunLuaU.AnimationSpeed, 0.05)
 
 		window.UIScale.Scale = window.BaseScale
 		window.Holder.Visible = true
 		window.Body.Parent = window._slot
-		window._fade.Parent = rig.Surface
 		window._fade.Visible = true
 		rig.Zoom.Parent = window._fade
-		if not Apply(window, opening, window._progress) then
-			Settle(window)
-			return
-		end
-		rig.Surface.Enabled = true
+		Apply(window, opening, window._progress)
 
 		window._fadeJob = rig.Name
 		RunService:BindToRenderStep(rig.Name, Enum.RenderPriority.Camera.Value + 1, function(dt: number)
-			local step = min(dt, 1 / 30) / duration
-			window._progress = opening and min(window._progress + step, 1) or max(window._progress - step, 0)
-			if not Apply(window, opening, window._progress) or window._progress == goal then
+			time = min(time + min(dt, 1 / 30) / duration, 1)
+			window._progress = opening and math.sqrt(time) or 1 - time * time
+			Apply(window, opening, window._progress)
+			if time >= 1 then
 				Settle(window)
 			end
 		end)
@@ -9447,8 +9402,6 @@ do
 		Settle(self)
 		if self._rig then
 			self._rig.Zoom:Destroy()
-			self._rig.Surface:Destroy()
-			self._rig.Part:Destroy()
 			self._rig = nil
 		end
 	end
