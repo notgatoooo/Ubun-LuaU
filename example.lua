@@ -4,7 +4,7 @@ local UbunLuaU
 
 local ok, err = xpcall(function()
 -- Ubun-LuaU showcase. Flag = first string argument of an element ("AutoFarm"); it saves the value in configs and reads it back through UbunLuaU.Flags / UbunLuaU.Options. The flag is optional. beta picks the beta or stable build.
-local beta = true -- keep this false unless you want to use the beta.
+local beta = false -- keep this false unless you want to use the beta.
 
 if beta then
     UbunLuaU = loadstring(game:HttpGet("https://raw.githubusercontent.com/notgatoooo/Ubun-LuaU/refs/heads/main/beta/src/library.lua"))()
