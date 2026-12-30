@@ -1588,7 +1588,6 @@ local function ToVector2(value, default)
 end
 
 local function Decimals(number: number): number
-	-- %.10f so tiny steps such as 1e-05 keep their decimals
 	local fraction = string.format("%.10f", number):gsub("0+$", ""):match("%.(%d*)$")
 	return fraction and #fraction or 0
 end
@@ -3116,7 +3115,7 @@ local function AutoCanvas(window, frame: ScrollingFrame, content: Instance, prop
 		if not window.Gui or not frame:IsDescendantOf(window.Gui) then
 			return
 		end
-		local scale = max(window.UIScale.Scale * (window._fadeScale or 1), 0.01)
+		local scale = max(window.UIScale.Scale, 0.01)
 		local height = math.ceil((content :: any)[property].Y / scale + extra - 0.01)
 		if frame.CanvasSize.Y.Offset ~= height then
 			frame.CanvasSize = fromOffset(0, height)
@@ -9316,11 +9315,13 @@ end
 
 do
 	local MOTION = {
-		OpenTime = 0.24,
-		CloseTime = 0.18,
-		OpenScale = 0.92,
-		CloseScale = 0.96,
+		OpenTime = 0.19,
+		CloseTime = 0.15,
+		OpenScale = 0.9,
+		CloseScale = 0.94,
 		Margin = 48,
+		Taper = 0.08,
+		Depth = 10,
 	}
 
 	local function Stop(window)
@@ -9333,36 +9334,72 @@ do
 	local function Settle(window)
 		Stop(window)
 		window.Body.Parent = window.Holder
+		if window._rig then
+			window._rig.Zoom.Parent = nil
+			window._rig.Surface.Parent = nil
+			window._rig.Part.Parent = nil
+		end
 		window._fade.Parent = window.Holder
 		window._fade.Size = udim2(1, MOTION.Margin, 1, MOTION.Margin)
 		window._fade.Visible = false
 		window._progress = window.Visible and 1 or 0
 		window.Holder.Visible = window.Visible
 		window._fade.Position = fromScale(0.5, 0.5)
-		window._fadeScale = nil
 		window.UIScale.Scale = window.BaseScale
-		if window._rig then
-			window._rig.Zoom.Parent = nil
-		end
 	end
 
-	-- Stays inside the ScreenGui: a SurfaceGui always renders below ScreenGuis, even with AlwaysOnTop
 	local function Apply(window, opening: boolean, alpha: number)
-		local away = 1 - alpha
+		local camera = workspace.CurrentCamera
+		if not camera then
+			return
+		end
+		local rig, away = window._rig, 1 - alpha
 		local shrink = 1 - (1 - (opening and MOTION.OpenScale or MOTION.CloseScale)) * away
 		local hinge = opening and 1 or -1
-		local edge = window.Holder.Size.Y.Offset / 2
 
-		window._fadeScale = shrink
-		window._rig.Zoom.Scale = shrink
-		window._fade.Position = UDim2.new(0.5, 0, 0.5, -hinge * edge * (1 - shrink))
+		local base = window.BaseScale
+		local width, height = window.Holder.Size.X.Offset, window.Holder.Size.Y.Offset
 		window._fade.GroupTransparency = away
+		local canvas = rig.Surface.CanvasSize
+		local view = camera.ViewportSize
+		local focal = view.Y / 2 / math.tan(math.rad(camera.FieldOfView) / 2)
+		local studs = MOTION.Depth / focal
+		local center = window.Holder.AbsolutePosition + window.Holder.AbsoluteSize / 2 - window.Gui.AbsolutePosition
+		local offset = (center - view / 2) * studs
+		local tall = height * base
+		local angle = math.asin(min(MOTION.Taper * focal / max(tall, 1), 0.5)) * away
+
+		rig.Part.Size = Vector3.new(canvas.X * shrink * studs, canvas.Y * shrink * studs, 0.05)
+		rig.Part.CFrame = camera.CFrame
+			* CFrame.new(offset.X, -offset.Y + hinge * tall * studs / 2, -MOTION.Depth - 0.025)
+			* CFrame.Angles(hinge * angle, 0, 0)
+			* CFrame.new(0, -hinge * tall * shrink * studs / 2, 0)
 	end
 
-	function MOTION.Rig(window)
+	local function Rig(window)
 		local rig = window._rig
 		if not rig then
-			rig = { Zoom = Create("UIScale", {}), Name = Service("HttpService"):GenerateGUID(false) }
+			local name = Service("HttpService"):GenerateGUID(false)
+			local part = Create("Part", {
+				Name = name,
+				Anchored = true,
+				CanCollide = false,
+				CanQuery = false,
+				CanTouch = false,
+				CastShadow = false,
+				Transparency = 1,
+			})
+			local surface = Create("SurfaceGui", {
+				Name = name,
+				Adornee = part,
+				Face = Enum.NormalId.Back,
+				AlwaysOnTop = true,
+				LightInfluence = 0,
+				SizingMode = Enum.SurfaceGuiSizingMode.FixedSize,
+				ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+				ResetOnSpawn = false,
+			})
+			rig = { Zoom = Create("UIScale", {}), Part = part, Surface = surface, Name = name }
 			window._rig = rig
 		end
 		return rig
@@ -9372,12 +9409,12 @@ do
 		Stop(window)
 		local opening = window.Visible
 		local goal = opening and 1 or 0
-		if not UbunLuaU.Animations or window._progress == goal then
+		if not UbunLuaU.Animations or window._progress == goal or not workspace.CurrentCamera then
 			Settle(window)
 			return
 		end
-		local rig = MOTION.Rig(window)
-		local time = opening and window._progress ^ 2 or math.sqrt(1 - window._progress)
+		local rig = Rig(window)
+		local time = opening and 1 - (1 - window._progress) ^ (1 / 3) or math.sqrt(1 - window._progress)
 		local duration = (opening and MOTION.OpenTime or MOTION.CloseTime) / max(UbunLuaU.AnimationSpeed, 0.05)
 
 		window.UIScale.Scale = window.BaseScale
@@ -9385,12 +9422,22 @@ do
 		window.Body.Parent = window._slot
 		window._fade.Visible = true
 		rig.Zoom.Parent = window._fade
+		rig.Part.Parent = workspace.CurrentCamera
+		rig.Surface.Parent = window.Gui.Parent
+		window._fade.Parent = rig.Surface
+
+		local base = window.BaseScale
+		local width = window.Holder.Size.X.Offset + MOTION.Margin
+		local height = window.Holder.Size.Y.Offset + MOTION.Margin
+		window._fade.Size = fromOffset(width, height)
+		rig.Zoom.Scale = base
+		rig.Surface.CanvasSize = vector2(width * base, height * base)
 		Apply(window, opening, window._progress)
 
 		window._fadeJob = rig.Name
 		RunService:BindToRenderStep(rig.Name, Enum.RenderPriority.Camera.Value + 1, function(dt: number)
 			time = min(time + min(dt, 1 / 30) / duration, 1)
-			window._progress = opening and math.sqrt(time) or 1 - time * time
+			window._progress = opening and 1 - (1 - time) ^ 3 or 1 - time * time
 			Apply(window, opening, window._progress)
 			if time >= 1 then
 				Settle(window)
@@ -9402,6 +9449,8 @@ do
 		Settle(self)
 		if self._rig then
 			self._rig.Zoom:Destroy()
+			self._rig.Surface:Destroy()
+			self._rig.Part:Destroy()
 			self._rig = nil
 		end
 	end
