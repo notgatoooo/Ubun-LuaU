@@ -9098,7 +9098,7 @@ function Window:_Close()
 		Buttons = {
 			{ Title = "Cancel", Style = "Default" },
 			{ Title = "Close", Style = "Danger", Callback = function()
-				UbunLuaU:Destroy()
+				self:_Unload()
 			end },
 		},
 	})
@@ -9315,58 +9315,157 @@ function Window:SetScale(value: number)
 end
 
 do
-	local SHRUNK = 0.7
+	local MOTION = {
+		OpenTime = 0.24,
+		CloseTime = 0.18,
+		OpenScale = 0.92,
+		CloseScale = 0.96,
+		Tilt = math.rad(8),
+		Depth = 1,
+		Margin = 48,
+	}
 
 	local function Stop(window)
 		if window._fadeJob then
-			Pulse.Remove(window._fadeJob)
+			RunService:UnbindFromRenderStep(window._fadeJob)
 			window._fadeJob = nil
 		end
 	end
 
 	local function Settle(window)
 		Stop(window)
-		if window.Body.Parent ~= window.Holder then
-			window.Body.Parent = window.Holder
-		end
+		window.Body.Parent = window.Holder
+		window._fade.Parent = window.Holder
+		window._fade.Size = udim2(1, MOTION.Margin, 1, MOTION.Margin)
 		window._fade.Visible = false
 		window._progress = window.Visible and 1 or 0
 		window.Holder.Visible = window.Visible
 		window.UIScale.Scale = window.BaseScale
+		local rig = window._rig
+		if rig then
+			rig.Zoom.Parent = nil
+			rig.Surface.Enabled = false
+			rig.Part.Parent = nil
+		end
 	end
 
-	local function Apply(window)
-		local eased = TweenService:GetValue(window._progress, Enum.EasingStyle.Quad, OUT)
-		window._fade.GroupTransparency = 1 - eased
-		window.UIScale.Scale = window.BaseScale * (SHRUNK + (1 - SHRUNK) * eased)
+	local function Apply(window, opening: boolean, alpha: number)
+		local camera, rig = workspace.CurrentCamera, window._rig
+		local view = window.Gui.AbsoluteSize
+		if not camera or camera.ViewportSize.Y <= 0 then
+			return false
+		end
+		local base, size, position = window.BaseScale, window.Holder.Size, window.Holder.Position
+		local width, height = size.X.Offset, size.Y.Offset
+		local canvas = vector2(width + MOTION.Margin, height + MOTION.Margin) * base
+		local away = 1 - alpha
+		local shrink = 1 - (1 - (opening and MOTION.OpenScale or MOTION.CloseScale)) * away
+		local pixel = 2 * MOTION.Depth * math.tan(math.rad(camera.FieldOfView) / 2) / camera.ViewportSize.Y
+		local panel = canvas * shrink * pixel
+		local hinge = opening and 1 or -1
+		local edge = height * base / 2
+		local x = position.X.Scale * view.X + position.X.Offset - view.X / 2
+		local y = view.Y / 2 - (position.Y.Scale * view.Y + position.Y.Offset)
+
+		window._fade.Size = fromOffset(width + MOTION.Margin, height + MOTION.Margin)
+		window._fade.GroupTransparency = away
+		rig.Zoom.Scale = base
+		rig.Surface.CanvasSize = canvas
+		rig.Part.Size = Vector3.new(panel.X, panel.Y, 0.001)
+		rig.Part.CFrame = camera.CFrame
+			* CFrame.new(x * pixel, (y + hinge * edge) * pixel, -MOTION.Depth)
+			* CFrame.Angles(hinge * MOTION.Tilt * away, 0, 0)
+			* CFrame.new(0, -hinge * edge * shrink * pixel, 0)
+			* CFrame.Angles(0, math.pi, 0)
+		if rig.Part.Parent ~= camera then
+			rig.Part.Parent = camera
+		end
+		return true
+	end
+
+	function MOTION.Rig(window)
+		local rig = window._rig
+		if not rig then
+			local part = Create("Part", {
+				Anchored = true,
+				CanCollide = false,
+				CanQuery = false,
+				CanTouch = false,
+				CastShadow = false,
+				Transparency = 1,
+			})
+			local surface = Create("SurfaceGui", {
+				Adornee = part,
+				AlwaysOnTop = true,
+				LightInfluence = 0,
+				ResetOnSpawn = false,
+				ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+				Enabled = false,
+			})
+			rig = { Part = part, Surface = surface, Zoom = Create("UIScale", {}), Name = Service("HttpService"):GenerateGUID(false) }
+			window._rig = rig
+		end
+		rig.Surface.Parent = window.Gui.Parent
+		return rig
 	end
 
 	local function Fade(window)
 		Stop(window)
-		local goal = window.Visible and 1 or 0
+		local opening = window.Visible
+		local goal = opening and 1 or 0
 		if not UbunLuaU.Animations or window._progress == goal then
 			Settle(window)
 			return
 		end
-		window._fade.Visible = true
-		window.Body.Parent = window._slot
+		local rig = MOTION.Rig(window)
+		local time = opening and window._progress ^ 2 or math.sqrt(1 - window._progress)
+		local duration = (opening and MOTION.OpenTime or MOTION.CloseTime) / max(UbunLuaU.AnimationSpeed, 0.05)
+
+		window.UIScale.Scale = window.BaseScale
 		window.Holder.Visible = true
-		Apply(window)
-		local speed = 4 * max(UbunLuaU.AnimationSpeed, 0.05)
-		local function job(dt: number)
-			local step = min(dt, 1 / 30) * speed
-			window._progress = goal == 1 and min(window._progress + step, 1) or max(window._progress - step, 0)
-			Apply(window)
-			if window._progress == goal then
+		window.Body.Parent = window._slot
+		window._fade.Parent = rig.Surface
+		window._fade.Visible = true
+		rig.Zoom.Parent = window._fade
+		if not Apply(window, opening, window._progress) then
+			Settle(window)
+			return
+		end
+		rig.Surface.Enabled = true
+
+		window._fadeJob = rig.Name
+		RunService:BindToRenderStep(rig.Name, Enum.RenderPriority.Camera.Value + 1, function(dt: number)
+			time = min(time + min(dt, 1 / 30) / duration, 1)
+			window._progress = opening and math.sqrt(time) or 1 - time * time
+			if not Apply(window, opening, window._progress) or time >= 1 then
 				Settle(window)
 			end
-		end
-		window._fadeJob = job
-		Pulse.Add(job)
+		end)
 	end
 
 	function Window:_CancelFade()
-		Stop(self)
+		Settle(self)
+		if self._rig then
+			self._rig.Zoom:Destroy()
+			self._rig.Surface:Destroy()
+			self._rig.Part:Destroy()
+			self._rig = nil
+		end
+	end
+
+	function Window:_Unload()
+		if not UbunLuaU.Animations then
+			UbunLuaU:Destroy()
+			return
+		end
+		for _, window in ipairs(UbunLuaU.Windows) do
+			window._toggleHidden = true
+			window:_UpdateToggleButton()
+			window:Hide()
+		end
+		delay(MOTION.CloseTime / max(UbunLuaU.AnimationSpeed, 0.05) + 0.05, function()
+			UbunLuaU:Destroy()
+		end)
 	end
 
 	function Window:Show()
