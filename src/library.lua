@@ -2844,7 +2844,7 @@ do
 		end
 		function me.Contains(point: Vector2): boolean
 			for _, window in ipairs(UbunLuaU.Windows) do
-				if (window.Visible and contains(window.Main, point)) or contains(window.ToggleButton, point) then
+				if (window.Visible and contains(window.Main, point)) or contains(window.ToggleButton, point) or contains(window.LockButton, point) then
 					return true
 				end
 			end
@@ -2973,8 +2973,8 @@ do
 
 	local function NotifyOffset()
 		for _, window in ipairs(UbunLuaU.Windows) do
-			local pill = window.ToggleButton
-			if window._pillShown and pill and pill.Position.Y.Scale == 0 and pill.Position.Y.Offset < 240 then
+			local pill = window._pillShown and window.ToggleButton or window.LockButton
+			if pill and pill.Position.Y.Scale == 0 and pill.Position.Y.Offset < 240 then
 				return pill.Position.Y.Offset + pill.Size.Y.Offset * window.BaseScale + 8
 			end
 		end
@@ -8491,6 +8491,7 @@ do
 			BaseScale = 1,
 			Resizable = config.Resizable ~= false,
 			Draggable = config.Draggable ~= false,
+			Locked = false,
 			UnloadOnClose = config.UnloadOnClose ~= false,
 			ToggleButtonMode = buttonMode,
 			Radius = radius,
@@ -8922,6 +8923,9 @@ do
 					return
 				end
 			end
+			if Hide.OverPill(vector2(point.X, point.Y)) then
+				return
+			end
 			for _, area in ipairs({ controls, lights, searchButton, menuButton }) do
 				local p, s = area.AbsolutePosition, area.AbsoluteSize
 				if area.Visible and point.X >= p.X and point.X <= p.X + s.X and point.Y >= p.Y and point.Y <= p.Y + s.Y then
@@ -8935,7 +8939,7 @@ do
 				return
 			end
 			lastTap = now
-			if not window.Draggable then
+			if not window.Draggable or window.Locked then
 				return
 			end
 			local start = vector2(point.X, point.Y)
@@ -8944,7 +8948,7 @@ do
 			local moved, last = false, start
 			BeginDrag(input, function(position)
 				local delta = vector2(position.X, position.Y) - start
-				if not moved and delta.Magnitude < 6 then
+				if window.Locked or (not moved and delta.Magnitude < 6) then
 					return
 				end
 				if not moved then
@@ -8966,7 +8970,7 @@ do
 				window._home = fromOffset(clamp(target.X, 0, view.X), clamp(target.Y, 0, view.Y))
 				Tween(holder, { Position = window._home }, 0.08)
 			end, function()
-				if moved and not window.Maximized and last.Y <= gui.AbsolutePosition.Y + 2 then
+				if moved and not window.Locked and not window.Maximized and last.Y <= gui.AbsolutePosition.Y + 2 then
 					window._home = before
 					window:Maximize(true)
 				end
@@ -8975,10 +8979,11 @@ do
 
 		for _, handle in ipairs(handles) do
 			handle.Object.InputBegan:Connect(function(input)
-				if not window.Visible or not window.Resizable or window.Maximized or not IsPointer(input) then
+				if not window.Visible or not window.Resizable or window.Locked or window.Maximized or not IsPointer(input) then
 					return
 				end
-				if not Peers.Owns(vector2(input.Position.X, input.Position.Y)) then
+				local point = vector2(input.Position.X, input.Position.Y)
+				if not Peers.Owns(point) or Hide.OverPill(point) then
 					return
 				end
 				local sx, sy = handle.X, handle.Y
@@ -8988,6 +8993,9 @@ do
 				window._resizing = handle.Kind
 				local nextLayout = 0
 				BeginDrag(input, function(position)
+					if window.Locked then
+						return
+					end
 					local factor = window:GetScale()
 					local delta = vector2(position.X, position.Y) - start
 					local view = gui.AbsoluteSize
@@ -9046,6 +9054,9 @@ do
 
 		Adopt(window.Body)
 		Adopt(window.ToggleButton)
+		if config.LockButton ~= false then
+			window:_CreateLockButton(config)
+		end
 		insert(self.Windows, window)
 		window:_UpdateScale()
 		local inverted = config.RightToLeft
@@ -9106,14 +9117,41 @@ function Window:_Close()
 	end
 end
 
-function Window:_CreateToggleButton(config)
-	local height = IsMobile and 36 or 32
+function Hide.OverPill(point: Vector2): boolean
+	for _, window in ipairs(UbunLuaU.Windows) do
+		for _, pill in { window.ToggleButton or false, window.LockButton or false } do
+			if pill and pill.Visible and Hide.Within(pill, point) then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+function Hide.PillHeight(): number
+	return IsMobile and 36 or 32
+end
+
+function Hide.PillPosition(config): UDim2
+	return config.ToggleButtonPosition or udim2(0.5, 0, 0, 10 + (Peers.Slot() - 1) * (Hide.PillHeight() + 8))
+end
+
+function Hide.PopIn(pop: UIScale)
+	if UbunLuaU.Animations then
+		local seconds = 0.4 / max(UbunLuaU.AnimationSpeed, 0.05)
+		TweenService:Create(pop, newTweenInfo(seconds, Enum.EasingStyle.Back, OUT), { Scale = 1 }):Play()
+	else
+		pop.Scale = 1
+	end
+end
+
+function Window:_CreatePill(name: string, position: UDim2, text: string, icon)
 	local holder = Create("Frame", {
-		Name = "UbunLuaUToggle",
+		Name = name,
 		BackgroundTransparency = 1,
 		AnchorPoint = vector2(0.5, 0),
-		Position = config.ToggleButtonPosition or udim2(0.5, 0, 0, 10 + (Peers.Slot() - 1) * (height + 8)),
-		Size = fromOffset(0, height),
+		Position = position,
+		Size = fromOffset(0, Hide.PillHeight()),
 		AutomaticSize = AUTO.X,
 		ZIndex = 90,
 		Visible = false,
@@ -9144,22 +9182,20 @@ function Window:_CreateToggleButton(config)
 	BindAlpha(button, "BackgroundTransparency", function()
 		return clamp(Clearness() * 0.5, 0, 0.9)
 	end)
-	Padding(button, 0, 16, 0, config.Icon and 12 or 16)
+	Padding(button, 0, 16, 0, icon and 12 or 16)
 	List(button, 8, Enum.FillDirection.Horizontal, nil, Enum.VerticalAlignment.Center)
-	if config.Icon then
+	if icon then
 		Create("ImageLabel", {
 			Name = "Logo",
 			Size = fromOffset(18, 18),
 			BackgroundTransparency = 1,
-			Image = ResolveImage(config.Icon),
+			Image = ResolveImage(icon),
 			LayoutOrder = 1,
 			ZIndex = 91,
 			Parent = button,
 		})
 	end
-	self._openText = config.ToggleButtonText or "Open UI"
-	self._hideText = config.HideButtonText or "Hide UI"
-	local label = Text(button, self._openText, 13, "SemiBold", "Text", {
+	local label = Text(button, text, 13, "SemiBold", "Text", {
 		Name = "Label",
 		Size = fromScale(0, 1),
 		AutomaticSize = AUTO.X,
@@ -9186,10 +9222,113 @@ function Window:_CreateToggleButton(config)
 			Tween(press, { Scale = hovered and 1.04 or 1 }, 0.2)
 		end
 	end)
+	return holder, pop, fit, label, button
+end
+
+function Window:_CreateToggleButton(config)
+	self._openText = config.ToggleButtonText or "Open UI"
+	self._hideText = config.HideButtonText or "Hide UI"
+	local holder, pop, fit, label, button = self:_CreatePill("UbunLuaUToggle", Hide.PillPosition(config), self._openText, config.Icon)
 	button.Activated:Connect(function()
 		self:Toggle()
 	end)
 	self.ToggleButton, self._togglePop, self._buttonScale, self._toggleLabel = holder, pop, fit, label
+	self._toggleIcon = config.Icon ~= nil
+end
+
+function Window:_CreateLockButton(config)
+	self._lockText = config.LockButtonText or "Lock"
+	self._unlockText = config.UnlockButtonText or "Unlock"
+	local reference = Hide.PillPosition(config)
+	local holder, pop, fit, label, button = self:_CreatePill("UbunLuaULock", reference, self._lockText)
+	self.LockButton, self._lockPop, self._lockScale, self._lockLabel = holder, pop, fit, label
+	self._lockReference = config.LockButtonPosition or reference
+	self._lockPlaced = config.LockButtonPosition ~= nil
+	MirrorSkip[holder] = "self"
+
+	local dragged = false
+	button.InputBegan:Connect(function(input)
+		if not IsPointer(input) then
+			return
+		end
+		dragged = false
+		local start = vector2(input.Position.X, input.Position.Y)
+		local origin = holder.AbsolutePosition - self.Gui.AbsolutePosition
+		BeginDrag(input, function(position)
+			local delta = vector2(position.X, position.Y) - start
+			if not dragged and delta.Magnitude < 6 then
+				return
+			end
+			dragged = true
+			local limit = self.Gui.AbsoluteSize - holder.AbsoluteSize
+			local target = origin + delta
+			holder.AnchorPoint = vector2(0, 0)
+			holder.Position = fromOffset(clamp(target.X, 0, max(limit.X, 0)), clamp(target.Y, 0, max(limit.Y, 0)))
+			self._lockDragged = true
+		end)
+	end)
+	button.Activated:Connect(function()
+		if not dragged then
+			self:SetLocked(not self.Locked)
+		end
+	end)
+
+	Adopt(holder)
+	self:_PlaceLock()
+	holder.Visible = true
+	Hide.PopIn(pop)
+end
+
+function Window:_PlaceLock()
+	local holder = self.LockButton
+	if not holder then
+		return
+	end
+	self._lockScale.Scale = self.BaseScale
+	if self._lockDragged then
+		local limit = self.Gui.AbsoluteSize - holder.AbsoluteSize
+		if limit.X > 0 and limit.Y > 0 then
+			local position = holder.Position
+			holder.Position = fromOffset(clamp(position.X.Offset, 0, limit.X), clamp(position.Y.Offset, 0, limit.Y))
+		end
+		return
+	end
+	local reference, anchor = self._lockReference, vector2(0.5, 0)
+	if not self._lockPlaced and self.ToggleButton and self.ToggleButtonMode ~= "Never" then
+		local label = self._toggleLabel
+		local service = Service("TextService")
+		local bounds = vector2(1000, 100)
+		local width = max(
+			service:GetTextSize(self._openText, label.TextSize, Enum.Font.GothamMedium, bounds).X,
+			service:GetTextSize(self._hideText, label.TextSize, Enum.Font.GothamMedium, bounds).X
+		) + (self._toggleIcon and 54 or 32)
+		reference += fromOffset(floor(width * self.BaseScale / 2) + 8, 0)
+		anchor = vector2(0, 0)
+	end
+	if UbunLuaU.RightToLeft then
+		reference, anchor = MirrorValue("Position", reference), MirrorValue("AnchorPoint", anchor)
+	end
+	holder.AnchorPoint, holder.Position = anchor, reference
+end
+
+function Window:SetLocked(state: boolean)
+	state = state == true
+	if state == self.Locked then
+		return self
+	end
+	self.Locked = state
+	if self._lockLabel then
+		self._lockLabel.Text = state and self._unlockText or self._lockText
+	end
+	self:_SyncHandles()
+	return self
+end
+
+function Window:_SyncHandles()
+	local shown = self.Resizable and not self.Locked and not self.Maximized
+	for _, handle in ipairs(self._handles) do
+		handle.Object.Visible = shown
+	end
 end
 
 function Window:_WantsToggleButton()
@@ -9214,12 +9353,7 @@ function Window:_UpdateToggleButton()
 	local token = self._toggleToken
 	if wanted then
 		holder.Visible = true
-		if UbunLuaU.Animations then
-			local seconds = 0.4 / max(UbunLuaU.AnimationSpeed, 0.05)
-			TweenService:Create(self._togglePop, newTweenInfo(seconds, Enum.EasingStyle.Back, OUT), { Scale = 1 }):Play()
-		else
-			self._togglePop.Scale = 1
-		end
+		Hide.PopIn(self._togglePop)
 	else
 		local _, time = Tween(self._togglePop, { Scale = 0 }, 0.2)
 		delay(time, function()
@@ -9275,6 +9409,7 @@ function Window:_UpdateScale()
 	if self._buttonScale then
 		self._buttonScale.Scale = self.BaseScale
 	end
+	self:_PlaceLock()
 	SyncNotifyScale()
 	PlaceNotifications()
 	if self.Maximized then
@@ -9364,8 +9499,9 @@ do
 		local view = camera.ViewportSize
 		local focal = view.Y / 2 / math.tan(math.rad(camera.FieldOfView) / 2)
 		local studs = MOTION.Depth / focal
-		local center = window.Holder.AbsolutePosition + window.Holder.AbsoluteSize / 2 - window.Gui.AbsolutePosition
-		local offset = (center - view / 2) * studs
+		local center = window.Holder.AbsolutePosition + window.Holder.AbsoluteSize / 2
+		local middle = camera:WorldToScreenPoint(camera.CFrame:PointToWorldSpace(Vector3.new(0, 0, -MOTION.Depth)))
+		local offset = (center - vector2(middle.X, middle.Y)) * studs
 		local tall = height * base
 		local angle = math.asin(min(MOTION.Taper * focal / max(tall, 1), 0.5)) * away
 
@@ -9464,6 +9600,9 @@ do
 			window._toggleHidden = true
 			window:_UpdateToggleButton()
 			window:Hide()
+			if window._lockPop then
+				Tween(window._lockPop, { Scale = 0 }, MOTION.CloseTime)
+			end
 		end
 		delay(MOTION.CloseTime / max(UbunLuaU.AnimationSpeed, 0.05) + 0.05, function()
 			UbunLuaU:Destroy()
@@ -9538,9 +9677,7 @@ function Window:Maximize(state: boolean?, instant: boolean?)
 	end
 	self.Pages.Size = fromScale(1, 1)
 	Tween(self.Holder, { Size = fromOffset(self.Size.X, self.Size.Y), Position = self._home }, instant and 0 or 0.35)
-	for _, handle in ipairs(self._handles) do
-		handle.Object.Visible = self.Resizable and not state
-	end
+	self:_SyncHandles()
 	self._maximizeIcon.Visible = not state
 	self._restoreIcon.Visible = state
 	return self
@@ -9548,6 +9685,7 @@ end
 
 function Window:ResetSettings()
 	local defaults = self._defaults
+	self:SetLocked(false)
 	UbunLuaU:SetTheme(defaults.Theme)
 	if defaults.Accent then
 		UbunLuaU:SetAccent(defaults.Accent)
@@ -9693,6 +9831,7 @@ function Window:SetToggleButtonVisible(visible)
 	if not self.ToggleButton and visible then
 		self.ToggleButtonMode = "Always"
 		self:_CreateToggleButton({})
+		self:_PlaceLock()
 	end
 	self:_UpdateToggleButton()
 	return self
@@ -10417,6 +10556,9 @@ function Window:Destroy()
 	if self.ToggleButton then
 		self.ToggleButton:Destroy()
 	end
+	if self.LockButton then
+		self.LockButton:Destroy()
+	end
 	for _, tab in ipairs(self.Tabs) do
 		tab.Page:Destroy()
 	end
@@ -10436,6 +10578,10 @@ function UbunLuaU:SetRightToLeft(state: boolean)
 			end
 			if window.ToggleButton then
 				MirrorTree(window.ToggleButton, state)
+			end
+			if window.LockButton then
+				MirrorTree(window.LockButton, state)
+				window:_PlaceLock()
 			end
 		end
 		if Notices.Holder then
@@ -11775,7 +11921,7 @@ do
 					break
 				end
 			end
-			if (visible and Inside(window.Main, point)) or Inside(window.ToggleButton, point) then
+			if (visible and Inside(window.Main, point)) or Inside(window.ToggleButton, point) or Inside(window.LockButton, point) then
 				over = true
 				break
 			end
