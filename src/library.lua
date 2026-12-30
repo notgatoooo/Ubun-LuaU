@@ -9316,11 +9316,11 @@ end
 
 do
 	local MOTION = {
-		OpenTime = 0.24,
-		CloseTime = 0.18,
-		OpenScale = 0.92,
-		CloseScale = 0.96,
-		Tilt = math.rad(8),
+		OpenTime = 0.3,
+		CloseTime = 0.24,
+		OpenScale = 0.86,
+		CloseScale = 0.9,
+		Tilt = math.rad(18),
 		Depth = 1,
 		Margin = 48,
 	}
@@ -9349,7 +9349,7 @@ do
 		end
 	end
 
-	local function Apply(window, opening: boolean, alpha: number)
+	local function Apply(window, opening: boolean, progress: number)
 		local camera, rig = workspace.CurrentCamera, window._rig
 		local view = window.Gui.AbsoluteSize
 		if not camera or camera.ViewportSize.Y <= 0 then
@@ -9358,7 +9358,7 @@ do
 		local base, size, position = window.BaseScale, window.Holder.Size, window.Holder.Position
 		local width, height = size.X.Offset, size.Y.Offset
 		local canvas = vector2(width + MOTION.Margin, height + MOTION.Margin) * base
-		local away = 1 - alpha
+		local away = opening and (1 - progress) ^ 2 or 1 - progress
 		local shrink = 1 - (1 - (opening and MOTION.OpenScale or MOTION.CloseScale)) * away
 		local pixel = 2 * MOTION.Depth * math.tan(math.rad(camera.FieldOfView) / 2) / camera.ViewportSize.Y
 		local panel = canvas * shrink * pixel
@@ -9368,7 +9368,7 @@ do
 		local y = view.Y / 2 - (position.Y.Scale * view.Y + position.Y.Offset)
 
 		window._fade.Size = fromOffset(width + MOTION.Margin, height + MOTION.Margin)
-		window._fade.GroupTransparency = away
+		window._fade.GroupTransparency = 1 - min(progress * 2, 1)
 		rig.Zoom.Scale = base
 		rig.Surface.CanvasSize = canvas
 		rig.Part.Size = Vector3.new(panel.X, panel.Y, 0.001)
@@ -9405,7 +9405,8 @@ do
 			rig = { Part = part, Surface = surface, Zoom = Create("UIScale", {}), Name = Service("HttpService"):GenerateGUID(false) }
 			window._rig = rig
 		end
-		rig.Surface.Parent = window.Gui.Parent
+		local player = Service("Players").LocalPlayer
+		rig.Surface.Parent = player and player:FindFirstChildOfClass("PlayerGui") or window.Gui.Parent
 		return rig
 	end
 
@@ -9418,7 +9419,6 @@ do
 			return
 		end
 		local rig = MOTION.Rig(window)
-		local time = opening and window._progress ^ 2 or math.sqrt(1 - window._progress)
 		local duration = (opening and MOTION.OpenTime or MOTION.CloseTime) / max(UbunLuaU.AnimationSpeed, 0.05)
 
 		window.UIScale.Scale = window.BaseScale
@@ -9435,9 +9435,9 @@ do
 
 		window._fadeJob = rig.Name
 		RunService:BindToRenderStep(rig.Name, Enum.RenderPriority.Camera.Value + 1, function(dt: number)
-			time = min(time + min(dt, 1 / 30) / duration, 1)
-			window._progress = opening and math.sqrt(time) or 1 - time * time
-			if not Apply(window, opening, window._progress) or time >= 1 then
+			local step = min(dt, 1 / 30) / duration
+			window._progress = opening and min(window._progress + step, 1) or max(window._progress - step, 0)
+			if not Apply(window, opening, window._progress) or window._progress == goal then
 				Settle(window)
 			end
 		end)
